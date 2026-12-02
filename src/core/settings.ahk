@@ -3,11 +3,12 @@ class AppSettings {
     static GetDirectory() => EnvGet("USERPROFILE") "\.config\custom-autohotkey-config"
 
     class Keyboard extends Config.IConfig {
+        ankiHotkeys := 0
         capsLockAlias := 1
         f1Alias := 1
         f24Alias := 1
         CheckValid() {
-            for name in ["capsLockAlias", "f1Alias", "f24Alias"] {
+            for name in ["ankiHotkeys", "capsLockAlias", "f1Alias", "f24Alias"] {
                 if this.%name% != 0 && this.%name% != 1
                     return name " 必须为 0 或 1。"
             }
@@ -63,8 +64,16 @@ class AppSettings {
     }
 
     class Python extends Config.IConfig {
+        preferBundled := 1
+        condaPath := ""
         condaEnvironment := "base"
-        CheckValid() => this.condaEnvironment != "" ? "" : "condaEnvironment 不能为空。"
+        CheckValid() {
+            if this.preferBundled != 0 && this.preferBundled != 1
+                return "preferBundled 必须为 0 或 1。"
+            if !(this.condaPath is String)
+                return "condaPath 必须为字符串。"
+            return this.condaEnvironment is String && Trim(this.condaEnvironment) != "" ? "" : "condaEnvironment 不能为空。"
+        }
     }
 
     class PersonalScripts extends Config.IConfig {

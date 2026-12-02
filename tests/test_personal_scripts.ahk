@@ -15,6 +15,7 @@
 class PersonalScriptsTests {
     static Count := 0
     class Python {
+        Executable := A_AhkPath
         Launch(script, arguments, directory, windowed := true) {
             this.Last := {Script: script, Arguments: arguments, Directory: directory}
             return 123
@@ -25,7 +26,7 @@ class PersonalScriptsTests {
         CopySelection(keys) => ++this.Copies
     }
     class Scripts extends PersonalScripts {
-        LaunchWindow(script, title, arguments) => this.Launch(script, arguments)
+        ActivateWindow(pid, title) => 0
     }
     static Assert(value, message) {
         this.Count++
@@ -51,8 +52,8 @@ class PersonalScriptsTests {
         directory := A_ScriptDir "\..\tmp\personal scripts test " DllCall("GetCurrentProcessId")
         scriptDirectory := directory "\tools\input-and-text"
         DirCreate(scriptDirectory)
-        script := directory "\" ClipboardToolActions.UnicodeInspector.Script
-        textScript := directory "\" ClipboardToolActions.TextProcessor.Script
+        script := directory "\" PersonalScripts.Tools["unicodeInspector"].Script
+        textScript := directory "\" PersonalScripts.Tools["textProcessor"].Script
         psLauncher := directory "\run-script.ps1", pyLauncher := directory "\run-script.py"
         savedPath := EnvGet("PATH")
         localAppData := EnvGet("LOCALAPPDATA"), parentSession := EnvGet("WT_SESSION")
@@ -61,23 +62,35 @@ class PersonalScriptsTests {
         manager.LoadAll()
         python := this.Python(), clipboard := this.Clipboard()
         notices := [], notify := ObjBindMethod(notices, "Push")
-        actions := this.Scripts(python, settings, ObjBindMethod(manager, "SaveAll"),
-            ObjBindMethod(ApplicationActions, "OfferPersonalScriptsInstall"), notify)
-        clipboardTools := ClipboardToolActions(actions, clipboard)
-        inspector := ObjBindMethod(clipboardTools, "Open", ClipboardToolActions.UnicodeInspector)
-        processor := ObjBindMethod(clipboardTools, "Open", ClipboardToolActions.TextProcessor)
-        resolve := ObjBindMethod(actions, "ResolveScript", ClipboardToolActions.UnicodeInspector.Script)
+        warn := ObjBindMethod(ApplicationActions, "OfferPersonalScriptsInstall")
+        runtime := PythonRuntime("base")
+        this.Assert(runtime.Executable && !runtime.Bundled, "No bundle selects Conda from PATH")
         try {
             FileAppend("", psLauncher), FileAppend("", pyLauncher), FileAppend("", script)
             FileAppend("", textScript)
+            fallback := PythonRuntime("base", "", directory)
+            this.Assert(!fallback.Bundled && fallback.Executable == runtime.Executable, "Absent bundle falls back to Conda on PATH")
             EnvSet("PATH", '"' directory '"')
-            target := resolve.Call()
-            this.Assert(target.Script == script && target.Directory == directory, "Direct target relative to launcher")
-            this.Assert(settings.launcherPath == psLauncher, "Find PowerShell launcher on PATH")
-            this.Assert(Config.LoadJson(manager.Path)["PersonalScripts"]["launcherPath"] == psLauncher, "Persist discovered launcher")
-            runtime := PythonRuntime("base")
-            consoleTools := PersonalScripts(runtime, settings, ObjBindMethod(manager, "SaveAll"),
-                ObjBindMethod(ApplicationActions, "OfferPersonalScriptsInstall"), notify)
+            this.Assert(runtime.CondaPath != "" && FileSystem.IsFile(runtime.CondaPath)
+                && !FileSystem.FindConfigured("", PythonRuntime.CondaCommands), "Runtime retains its Conda launcher after PATH changes")
+            root := PersonalScripts.FindRoot(settings.launcherPath)
+            this.Assert(root == directory && settings.launcherPath == "", "PATH discovery leaves automatic setting empty")
+            this.Assert(!PersonalScripts.FindRoot(directory "\missing.ps1"), "Invalid explicit launcher does not use PATH")
+            this.Assert(!PythonRuntime("base", directory "\missing.exe").Executable, "Invalid explicit Conda stays unavailable")
+            bin := directory "\deps\python"
+            DirCreate(bin)
+            FileAppend("", bin "\python.exe")
+            bundled := PythonRuntime("missing", "", root)
+            savedConfig := Config.ObjectToPlainData(AppSettings.Python())
+            this.Assert(savedConfig["condaPath"] == "" && savedConfig["preferBundled"] && savedConfig["condaEnvironment"] == "base",
+                "Default Python settings prefer bundle with automatic Conda path and base environment")
+            this.Assert(bundled.Bundled && bundled.Executable == bin "\python.exe", "Bundled Python wins without Conda")
+            this.Assert(!PythonRuntime("base", "", root, false).Executable, "Disabling bundle requires Conda on PATH")
+            actions := this.Scripts(root, python, warn, notify)
+            clipboardTools := ClipboardToolActions(clipboard)
+            inspector := actions.Command("unicodeInspector", ObjBindMethod(clipboardTools, "Arguments", true))
+            processor := actions.Command("textProcessor", ObjBindMethod(clipboardTools, "Arguments", false))
+            consoleTools := PersonalScripts(root, runtime, warn, notify)
             probe := "import ctypes, msvcrt, os, sys`nfrom pathlib import Path`n"
                 . "valid = sys.stdin.isatty() and len(sys.argv) == 1`n"
                 . "for stream in (sys.stdout, sys.stderr):`n"
@@ -94,7 +107,7 @@ class PersonalScriptsTests {
                 EnvSet("LOCALAPPDATA", useTerminal ? localAppData : directory)
                 if useTerminal && !PythonRuntime.FindWindowsTerminal()
                     continue
-                pid := consoleTools.LaunchConsole("run-script.py")
+                pid := consoleTools.Command("runScript").Call()
                 this.Assert(notices[-1] == "run-script", "Console launch announces the tool")
                 deadline := A_TickCount + 10000
                 result := directory "\console.txt"
@@ -108,11 +121,9 @@ class PersonalScriptsTests {
             }
             EnvSet("LOCALAPPDATA", localAppData)
             EnvSet("PATH", "")
-            this.Assert(resolve.Call().Script == script, "Saved path works without PATH discovery")
-            EnvSet("PATH", directory)
+            this.Assert(!PersonalScripts.FindRoot(""), "Empty PATH finds no launcher on next discovery")
             FileDelete(psLauncher)
-            this.Assert(resolve.Call().Script == script && settings.launcherPath == pyLauncher, "Stale setting falls back to Python launcher")
-            this.Assert(Config.LoadJson(manager.Path)["PersonalScripts"]["launcherPath"] == pyLauncher, "Replacement path persisted")
+            this.Assert(actions.Directory == directory, "Cached root survives launcher and PATH changes")
             this.Assert(inspector.Call({Hwnd: 0}) == 123, "Launch returns process ID")
             this.Assert(notices[-1] == "unicode-inspector", "GUI launch announces the tool")
             this.Assert(python.Last.Script == script && python.Last.Directory == directory, "Launch target directly, not launcher")
@@ -127,17 +138,27 @@ class PersonalScriptsTests {
             processor.Call()
             this.Assert(clipboard.Copies == 2 && !python.Last.Arguments.Length, "Text tool opens empty from the tray")
             FileDelete(script)
-            this.Missing(ObjBindMethod(actions, "Launch", ClipboardToolActions.UnicodeInspector.Script), ClipboardToolActions.UnicodeInspector.Script)
-            FileDelete(pyLauncher)
-            this.Missing(inspector.Bind({Hwnd: 0}), "找不到 PersonalScripts 入口")
+            unavailable := this.Scripts(root, python, warn, notify)
+            FileAppend("", script)
+            missingInspector := unavailable.Command("unicodeInspector", ObjBindMethod(clipboardTools, "Arguments", true))
+            this.Missing(missingInspector.Bind({Hwnd: 0}), PersonalScripts.Tools["unicodeInspector"].Script)
+            this.Assert(clipboard.Copies == 2, "Unavailable tools never copy the selection")
+            this.Assert(!this.Scripts(root, python, warn, notify).Missing.Has("unicodeInspector"), "Restart finds newly installed script")
+            absent := this.Scripts("", PythonRuntime("base"), warn, notify)
+            this.Missing(ObjBindMethod(absent, "Launch", "keyboard"), "找不到 PersonalScripts 启动器")
+            this.Assert(InStr(this.WarningText, "找不到 Python 解释器") && InStr(this.WarningText, "Python 设置"), "Combined settings guidance")
             FileAppend("PASS: " this.Count " personal-script assertions`n", "*", "UTF-8")
         } finally {
             EnvSet("PATH", savedPath)
             EnvSet("LOCALAPPDATA", localAppData)
             EnvSet("WT_SESSION", parentSession)
-            for path in [script, textScript, psLauncher, pyLauncher, manager.Path, directory "\console.txt"] {
+            for path in [script, textScript, psLauncher, pyLauncher, manager.Path, directory "\console.txt", directory "\deps\python\python.exe"] {
                 if FileExist(path)
                     FileDelete(path)
+            }
+            if DirExist(directory "\deps\python") {
+                DirDelete(directory "\deps\python")
+                DirDelete(directory "\deps")
             }
             DirDelete(scriptDirectory)
             DirDelete(directory "\tools")

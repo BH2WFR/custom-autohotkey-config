@@ -29,7 +29,7 @@ class AnkiStyles {
 
     ; Layer 分发器负责窗口匹配及修饰键释放，Blind 发送不恢复已释放的修饰键。
     Send(style, *) {
-        keys := AnkiStyles.Shortcuts[style]
+        keys := AnkiStyles.Shortcuts.Get(style, "")
         if keys == ""
             return
         this.Sender.Send(keys)

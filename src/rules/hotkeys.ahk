@@ -1,5 +1,8 @@
 ﻿; Pass 保留修饰键，Layers 每层使用一个独立 Map。
 class HotkeyBindings {
+    static MatchesApp(settings, group, hwnd) =>
+        (group != WindowGroups.Anki || settings.ankiHotkeys) && WindowGroups.Matches(group, hwnd)
+
     static Register(registry, diagnostics, ime, openScreenKeyboard, anki, touchpad, wheel, sender, clipboard, text, mouse, pointer, windows, keys, paths, tools) {
         registry.Pass("q", ObjBindMethod(keys, "Send", "{Esc}", "Esc"))
         registry.Pass("\", ObjBindMethod(keys, "Send", "{vkE2sc056}", "ISO 反斜杠"))

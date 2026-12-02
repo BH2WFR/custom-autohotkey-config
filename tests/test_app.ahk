@@ -97,10 +97,35 @@ class AppTests {
             FileAppend("PASS: CapsLock+S and F24+S displayed the keyboard via the running main script`n", "*")
             return
         }
+        if A_Args.Length && A_Args[1] == "--conda-fallback" {
+            this.CondaFallback()
+            return
+        }
+        if A_Args.Length && A_Args[1] == "--missing-tools" {
+            this.MissingTools()
+            return
+        }
         App.Start(this.Directory, A_ScriptDir "\..")
         OnExit(ObjBindMethod(this, "Cleanup"))
         this.Assert(this.MenuHas(A_TrayMenu, "快捷路径与系统工具") == this.MenuHas(A_TrayMenu, "屏幕键盘") + 1,
             "Path menu follows the on-screen keyboard in the tray")
+        appsMenu := App.Tray.Entries["ankiHotkeys"].Menu
+        appsIndex := this.MenuHas(A_TrayMenu, "应用专用设置")
+        this.Assert(appsIndex && appsIndex + 1 == this.MenuHas(A_TrayMenu, "Python 设置")
+            && DllCall("GetSubMenu", "Ptr", A_TrayMenu.Handle, "Int", appsIndex - 1, "Ptr") == appsMenu.Handle, "App settings above Python settings")
+        remoteMenu := App.Tray.Entries["remote/F1"].Menu
+        this.Assert(DllCall("GetSubMenu", "Ptr", appsMenu.Handle, "Int", this.MenuHas(appsMenu, "远程桌面/虚拟机中的 Layer") - 1, "Ptr") == remoteMenu.Handle,
+            "Remote modes are grouped with Anki")
+        this.Assert(this.MenuHas(remoteMenu, "本地 Layer") == 5 && (DllCall("GetMenuState", "Ptr", remoteMenu.Handle, "UInt", 3, "UInt", 0x400) & 0x800)
+            && App.Tray.Entries["remote/F1"].Item.Checked.Call(), "F1 defaults on and a separator precedes local Layer")
+        pythonMenu := App.Tray.Entries["interpreter"].Menu
+        this.Assert(this.MenuHas(A_TrayMenu, "Python 设置") + 1 == this.MenuHas(A_TrayMenu, "其他设置"), "Python settings above other settings")
+        for pos, label in ["重启软件生效", "查看当前python环境", "", "PersonalScripts 启动器路径", "优先使用打包的python", "", "Conda路径", "Conda环境名称"] {
+            flags := DllCall("GetMenuState", "Ptr", pythonMenu.Handle, "UInt", pos - 1, "UInt", 0x400)
+            this.Assert(label == "" ? flags & 0x800 : this.MenuHas(pythonMenu, label) == pos, "Python menu position " pos)
+            if pos == 1
+                this.Assert(flags & 3, "Restart notice is disabled")
+        }
         toolsIndex := this.MenuHas(A_TrayMenu, "其他工具")
         this.Assert(toolsIndex == this.MenuHas(A_TrayMenu, "快捷路径与系统工具") + 1, "Tools follow the path menu")
         toolsMenu := DllCall("GetSubMenu", "Ptr", A_TrayMenu.Handle, "Int", toolsIndex - 1, "Ptr")
@@ -128,7 +153,11 @@ class AppTests {
             }
         }
         if A_Args.Length && A_Args[1] == "--tools-only" {
-            this.CheckToolLaunch("autoTyper", "Auto Typer")
+            saved := ClipboardAll()
+            try {
+                A_Clipboard := "Auto Typer launch test"
+                this.CheckToolLaunch("autoTyper", "Auto Typer")
+            } finally A_Clipboard := saved
             this.CheckToolLaunch("textProcessor", "Text and Path Processor")
             this.CheckToolLaunch("windowInspector", "Window Inspector")
             this.CheckToolLaunch("solidMask", "Screen Mask")
@@ -187,7 +216,7 @@ class AppTests {
         this.Assert(!invalidWheelUp, "Wheel registration has no key-up hotkey")
         this.Assert(App.XButtons.IsEnabled() && App.MouseSettings.xButtonMapping, "Side-button mapping enabled by default")
         this.Assert(Config.LoadJson(App.Config.Path)["IME"]["chineseToggle"] == ImeMethods.CtrlSpace, "Default Chinese IME method persisted")
-        this.Assert(FileExist(App.Python.Executable), "Configured Conda interpreter resolved")
+        this.Assert(FileExist(App.Python.Executable), "Startup interpreter resolved")
         this.Assert(AppSettings.GetDirectory() == EnvGet("USERPROFILE") "\.config\custom-autohotkey-config", "Project owns configuration path")
         this.Assert(PythonRuntime.Resolve("__missing_test_environment__") == "", "Unknown environment does not use base")
 
@@ -307,6 +336,7 @@ class AppTests {
                         active := WinWaitActive(hwnd,, 2)
                         this.Assert(active, title " takes foreground focus (foreground: " (WinExist("A") ? WinGetTitle("A") : "none") ")")
                         process := ComObjGet("winmgmts:Win32_Process.Handle='" WinGetPID(hwnd) "'")
+                        this.Assert(process.ExecutablePath = App.Python.GuiExecutable, "Tool uses the startup GUI interpreter")
                         this.Assert(InStr(process.CommandLine, "--clip") > 0 == (!!hotkeyTarget || id == "unicodeInspector"),
                             "Clipboard flag for " title)
                     } else if id == "windowInspector" {
@@ -478,10 +508,90 @@ class AppTests {
         }
     }
 
+    static BundleMenuFlags() {
+        entry := App.Tray.Entries["preferBundled"]
+        return DllCall("GetMenuState", "Ptr", entry.Menu.Handle, "UInt", this.MenuHas(entry.Menu, entry.Item.Label) - 1, "UInt", 0x400)
+    }
+
+    static CondaFallback() {
+        launcher := this.Directory "\run-script.ps1"
+        Config.SaveJson(Map("PersonalScripts", Map("launcherPath", launcher), "Python", Map("preferBundled", 1)), this.Directory "\settings.json")
+        FileAppend("", launcher)
+        this.Messages := []
+        startup := ObjBindMethod(this, "DismissMessage", "Python 环境回退")
+        SetTimer(startup, 30)
+        try App.Start(this.Directory, A_ScriptDir "\..")
+        finally SetTimer(startup, 0)
+        OnExit(ObjBindMethod(this, "Cleanup"))
+        this.Assert(this.Messages.Length == 1 && InStr(this.Messages[1], "已回退到 Conda")
+            && InStr(this.Messages[1], App.Python.Executable), "Fallback notice identifies active interpreter")
+        flags := this.BundleMenuFlags()
+        this.Assert((flags & 3) && !(flags & 8) && !Config.LoadJson(App.Config.Path)["Python"]["preferBundled"],
+            "Successful fallback persists unchecked, disabled preference")
+        guard := ObjBindMethod(this, "DismissMessage", "优先使用打包的python")
+        SetTimer(guard, 30)
+        try App.Tray.Invoke("preferBundled")
+        finally SetTimer(guard, 0)
+        this.Assert(this.Messages.Length == 2 && InStr(this.Messages[2], "deps\python\python.exe")
+            && !App.PythonSettings.preferBundled, "Direct command reports missing bundle without enabling it")
+        App.Stop()
+        FileAppend("PASS: " this.Count " Conda fallback assertions`n", "*")
+    }
+
+    static MissingTools() {
+        settings := Map("PersonalScripts", Map("launcherPath", this.Directory "\missing.ps1"),
+            "Python", Map("condaPath", this.Directory "\missing.exe"))
+        Config.SaveJson(settings, this.Directory "\settings.json")
+        OnExit(ObjBindMethod(this, "Cleanup"))
+        this.Messages := []
+        dismiss := ObjBindMethod(this, "DismissMessage", "PersonalScripts")
+        SetTimer(dismiss, 30)
+        try {
+            App.Start(this.Directory, A_ScriptDir "\..")
+            this.Assert(this.BundleMenuFlags() & 3, "Missing bundle disables its setting")
+            this.Assert(InStr(this.Messages[1], PersonalScripts.ProjectUrl) && InStr(this.Messages[1], "requirements.txt"), "Startup provides repository and installation instructions")
+            for id in PersonalScripts.Tools {
+                entry := App.Tray.Entries[id]
+                flags := DllCall("GetMenuState", "Ptr", entry.Menu.Handle, "UInt", this.MenuHas(entry.Menu, entry.Item.Label) - 1, "UInt", 0x400)
+                this.Assert(flags & 3, "Missing menu disabled: " id)
+            }
+            for key in ["s", "w", "y"]
+                App.Registry.Resolve(key, 1).Callback.Call({Hwnd: 0})
+            App.Registry.Resolve("y", 2).Callback.Call({Hwnd: 0})
+            this.Assert(this.Messages.Length == 5, "Startup and four hotkeys show the same dialog")
+            for message in this.Messages
+                this.Assert(message == this.Messages[1] && InStr(message, "Python 设置"), "Same configuration guidance")
+        } finally SetTimer(dismiss, 0)
+        App.Stop()
+        FileAppend("PASS: " this.Count " missing tool assertions`n", "*")
+    }
+
+    static DismissMessage(title) {
+        if hwnd := WinExist(title " ahk_class #32770 ahk_pid " ProcessExist()) {
+            this.Messages.Push(WinGetText(hwnd))
+            button := title == "PersonalScripts" || title == "Python 设置" ? "Button2" : "Button1"
+            id := DllCall("GetDlgCtrlID", "Ptr", ControlGetHwnd(button, hwnd))
+            PostMessage(0x111, id, 0,, hwnd)
+            WinWaitClose(hwnd,, 1)
+        }
+    }
+
     static InputDialogs() {
+        this.Messages := []
+        dismiss := ObjBindMethod(this, "DismissMessage", "Python 设置")
+        SetTimer(dismiss, 30)
+        try this.EditSettings()
+        finally SetTimer(dismiss, 0)
+        this.Assert(this.Messages.Length == 5, "Changed Python settings offer restart: " this.Messages.Length)
+    }
+
+    static EditSettings() {
+        activePython := App.Python.Executable
+        App.Tray.Invoke("preferBundled")
+        this.Assert(!App.PythonSettings.preferBundled && App.Python.Executable == activePython, "Bundle switch is pending restart")
         this.TextDialogLayout()
         for key, group in Map("pointerFastStep", App.MouseSettings, "wheelMultiplier", App.MouseSettings,
-            "passThroughOpacityPercent", App.WindowSettings, "condaEnvironment", App.PythonSettings, "launcherPath", App.PersonalScriptsSettings) {
+            "passThroughOpacityPercent", App.WindowSettings, "condaPath", App.PythonSettings, "condaEnvironment", App.PythonSettings, "launcherPath", App.PersonalScriptsSettings) {
             entry := App.Tray.Entries[key]
             this.Assert(entry.Menu != A_TrayMenu, "Editor is in settings submenu: " key)
             App.Tray.Invoke(key)
@@ -498,6 +608,12 @@ class AppTests {
                 ControlClick("确定", hwnd)
                 this.Assert(WinWaitClose(hwnd,, 1) && App.Windows.PassOpacity == 0
                     && Config.LoadJson(App.Config.Path)["Window"][key] == 0, "Corrected zero is applied and saved")
+            } else if key == "condaPath" {
+                this.InvalidInput(hwnd, "missing", before)
+                path := FileSystem.FindConfigured("", PythonRuntime.CondaCommands)
+                ControlSetText(path, "Edit1", hwnd)
+                ControlClick("确定", hwnd)
+                this.Assert(WinWaitClose(hwnd,, 1) && group.condaPath == path, "Conda path saved")
             } else if key == "condaEnvironment" {
                 this.InvalidInput(hwnd, "a/b", before)
                 ControlSetText("unsaved", "Edit1", hwnd)
@@ -507,7 +623,7 @@ class AppTests {
                 hwnd := WinWait(RTrim(entry.Item.Label, "…") " ahk_class AutoHotkeyGUI ahk_pid " ProcessExist(),, 1)
                 ControlSetText("tray-test-env", "Edit1", hwnd)
                 ControlSend("{Enter}", "Edit1", hwnd)
-                this.Assert(WinWaitClose(hwnd,, 1) && App.Python.Environment == "tray-test-env"
+                this.Assert(WinWaitClose(hwnd,, 1) && App.Python.Executable == activePython && App.Python.Environment != "tray-test-env"
                     && Config.LoadJson(App.Config.Path)["Python"][key] == "tray-test-env", "Enter applies and persists text")
             } else if key == "launcherPath" {
                 this.InvalidInput(hwnd, "missing", before)
@@ -639,6 +755,7 @@ class AppTests {
         this.Assert(!App.Input.Wheel.Enabled && !(DllCall("GetMenuState", "Ptr", wheelEntry.Menu.Handle,
             "UInt", position, "UInt", 0x400) & 8), "Reloading a legacy config restores the default wheel mode and check mark")
         data["Mouse"]["wheelDeltaAdaptation"] := 0
+        activePython := App.Python.Executable
         environment := data["Python"]["condaEnvironment"]
         data["Keyboard"]["f1Alias"] := 0
         this.Assert(data["Window"]["passThroughOpacityPercent"] == 59 && App.Windows.PassOpacity == 150, "Default pass-through opacity round-trips")
@@ -661,8 +778,8 @@ class AppTests {
             && App.MouseSettings.winWheelTransparency, "Reload applies mouse preferences")
         this.Assert(App.Ime.Settings.chineseToggle == ImeMethods.CtrlSpace
             && App.CapsPolicy.Settings.capsMode == "layer", "Reload updates shared IME and remote settings")
-        this.Assert(App.PersonalTools.Python.Environment == data["Python"]["condaEnvironment"]
-            && App.Python.Executable == "", "Reload updates Python launcher in place")
+        this.Assert(App.Python.Executable == activePython && App.PythonSettings.condaEnvironment == "__missing_test_environment__",
+            "Reload retains the startup interpreter")
         this.Assert(App.Session.Paused && !App.Input.Enabled && !App.XButtons.Enabled
             && App.Mouse.FunctionKeys == functionKeys, "Reload preserves pause and temporary function-key mode")
         this.Assert(FileRead(App.Config.Path) == before, "Reload does not rewrite JSON")
@@ -722,6 +839,10 @@ class AppTests {
             this.Assert(App.Registry.Resolve("t", 3, window.Hwnd).Mode == "layers", "Outside Anki T retains third-layer accessor")
             this.Assert(!App.Registry.Resolve("f", 1, window.Hwnd), "No Anki match and no default means no action")
             GroupAdd(WindowGroups.Anki, "ahk_id " window.Hwnd)
+            this.Assert(!App.Settings.ankiHotkeys && App.Registry.Resolve("q", 2, window.Hwnd).Mode == "pass"
+                && !App.Registry.Resolve("f", 1, window.Hwnd), "Anki uses global bindings by default")
+            App.Tray.Invoke("ankiHotkeys")
+            this.Assert(Config.LoadJson(App.Config.Path)["Keyboard"]["ankiHotkeys"] == 1, "Anki toggle is persisted")
             for entry in [["q", 1, "^r"], ["w", 1, "#^{F13}"],
                 ["e", 1, "!{F13}"], ["e", 2, "#{F13}"],
                 ["r", 1, "^!{F13}"], ["r", 2, "^!+{F13}"], ["t", 1, "^!+{F13}"],
@@ -742,6 +863,12 @@ class AppTests {
             keys.Last := "unchanged"
             App.Anki.Send("bg_gm")
             this.Assert(keys.Last == "unchanged", "Style with no configured shortcut emits no input")
+            data := Config.LoadJson(App.Config.Path)
+            data["Keyboard"].Delete("ankiHotkeys")
+            Config.SaveJson(data, App.Config.Path)
+            App.Tray.Invoke("readConfig")
+            this.Assert(!App.Tray.Entries["ankiHotkeys"].Item.Checked.Call() && App.Registry.Resolve("w", 1, window.Hwnd).Mode == "once",
+                "Reloading a config without the setting restores global Anki hotkeys")
         } finally {
             App.Anki.Sender := sender
             window.Destroy()
@@ -811,11 +938,10 @@ class AppTests {
     }
 
     static ScreenKeyboardArguments() {
-        tools := App.PersonalTools, settings := App.Settings
+        settings := App.Settings
         try {
             App.Settings := AppSettings.Keyboard()
-            App.PersonalTools := {Launch: (self, script, args) => args}
-            launch := App.Tray.Entries["keyboard"].Item.Action
+            launch := ObjBindMethod(App, "ScreenKeyboardArguments")
             for key in ["F24", "CapsLock", "F1"] {
                 args := launch.Call()
                 this.Assert(args.Length == 1 && args[1] == "--force-layer=" key,
@@ -826,7 +952,6 @@ class AppTests {
             this.Assert(!launch.Call().Length, "All aliases disabled leaves the keyboard preference in effect")
         } finally {
             App.Settings := settings
-            App.PersonalTools := tools
         }
     }
 
@@ -906,8 +1031,8 @@ class AppTests {
             WinActivate(target.Hwnd)
             this.Assert(WinWaitActive(target.Hwnd,, 2), "Native keyboard test has focus")
             edit.Focus()
-            script := App.PersonalTools.ResolveScript("tools\input-and-text\screen-keyboard.py")
-            pid := App.Python.Launch(A_ScriptDir "\personal_keyboard_input.py", [script.Script, target.Hwnd], App.Root, false)
+            script := App.PersonalTools.Directory "\" PersonalScripts.Tools["keyboard"].Script
+            pid := App.Python.Launch(A_ScriptDir "\personal_keyboard_input.py", [script, target.Hwnd], App.Root, false)
             this.Assert(!ProcessWaitClose(pid, 8), "External keyboard input probe finished")
             actual := ""
             for layer in layers

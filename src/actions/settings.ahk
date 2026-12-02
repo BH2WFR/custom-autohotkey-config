@@ -14,6 +14,8 @@ class SettingsActions {
 
     Set(settings, property, value, apply := unset, *) {
         previous := settings.%property%
+        if previous == value
+            return
         settings.%property% := value
         try this.Config.SaveAll()
         catch as err {

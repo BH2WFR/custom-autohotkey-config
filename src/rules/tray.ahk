@@ -27,8 +27,10 @@ class TrayBindings {
             this.Item("mouse", "F2 中键 / F3 向上滚动 / F4 向下滚动", commands, checks)
         ]
         remote := []
-        for mode, label in Map("layer", "本地 Layer", "CapsLock", "发送 CapsLock", "F1", "发送 F1", "F24", "发送 F24") {
-            item := this.Item("remote/" mode, label, commands, checks)
+        for mode in ["CapsLock", "F1", "F24", "layer"] {
+            if mode == "layer"
+                remote.Push("")
+            item := this.Item("remote/" mode, mode == "layer" ? "本地 Layer" : "发送 " mode, commands, checks)
             item.Radio := true
             remote.Push(item)
         }
@@ -54,11 +56,17 @@ class TrayBindings {
             this.Item("reverse", "反转横向滚动", commands, checks),
             this.Item("wheelDeltaAdaptation", "滚轮 delta 适配", commands, checks),
             this.Item("transparency", "Win + 滚轮调节窗口透明度", commands, checks),
-            {Label: "输入法", Items: ime}, {Label: "远程桌面/虚拟机中的 Layer", Items: remote}, ""]
+            {Label: "输入法", Items: ime}, ""]
         for item in editors
             settings.Push(this.Item(item.Key, item.Label "…", commands, checks))
         settings.Push("", this.Item("autorun", "开机启动", commands, checks))
-        items.Push({Label: "其他设置", Items: settings, Icon: this.SettingsIcon, IconIndex: 1}, "",
+        python := [{Heading: "重启软件生效"}, this.Item("interpreter", "查看当前python环境", commands, checks), "",
+            this.Item("launcherPath", "PersonalScripts 启动器路径", commands, checks),
+            this.Item("preferBundled", "优先使用打包的python", commands, checks), "",
+            this.Item("condaPath", "Conda路径", commands, checks), this.Item("condaEnvironment", "Conda环境名称", commands, checks)]
+        apps := [this.Item("ankiHotkeys", "Anki 专用热键", commands, checks),
+            {Label: "远程桌面/虚拟机中的 Layer", Items: remote}]
+        items.Push({Label: "应用专用设置", Items: apps}, {Label: "Python 设置", Items: python}, {Label: "其他设置", Items: settings, Icon: this.SettingsIcon, IconIndex: 1}, "",
             this.Item("config", "打开配置目录", commands, checks, this.ShellIcons, this.FolderIconIndex),
             this.Item("readConfig", "重新读取配置", commands, checks, this.ShellIcons, this.RefreshIconIndex),
             this.Item("help", "热键说明", commands, checks, "Menu_Help.ico"), "",

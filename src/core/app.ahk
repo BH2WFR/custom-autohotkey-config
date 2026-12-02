@@ -18,12 +18,17 @@ class App {
         this.RemoteSettings := this.Config.Register(AppSettings.RemoteDesktop(), "RemoteDesktop")
         this.ImeSettings := this.Config.Register(AppSettings.IME(), "IME")
         this.Config.LoadAll()
-        this.Python := PythonRuntime(this.PythonSettings.condaEnvironment)
+        scriptsRoot := PersonalScripts.FindRoot(this.PersonalScriptsSettings.launcherPath)
+        this.Python := PythonRuntime(this.PythonSettings.condaEnvironment, this.PythonSettings.condaPath,
+            scriptsRoot, this.PythonSettings.preferBundled)
+        fellBack := this.PythonSettings.preferBundled && !this.Python.Bundled && this.Python.Executable != ""
+        if fellBack
+            this.PythonSettings.preferBundled := 0
         this.Autorun := Autorun(root)
         this.Tooltip := TooltipPresenter()
         this.Errors := RuntimeErrors(this.Tooltip)
         this.State := LayerState()
-        this.Registry := HotkeyRegistry(ObjBindMethod(WindowGroups, "Matches"))
+        this.Registry := HotkeyRegistry(ObjBindMethod(HotkeyBindings, "MatchesApp", this.Settings))
         this.Sender := KeyboardSender()
         this.ImeApi := ImeApi()
         this.Ime := ImeActions(this.ImeSettings, this.ImeApi, this.Sender, this.Tooltip)
@@ -31,21 +36,23 @@ class App {
         this.Anki := AnkiStyles(this.Sender, this.Tooltip)
         this.MouseSender := MouseSender(this.Sender)
         this.Clipboard := ClipboardService(this.Sender)
-        this.PersonalTools := PersonalScripts(this.Python, this.PersonalScriptsSettings, ObjBindMethod(this.Config, "SaveAll"),
+        this.PersonalTools := PersonalScripts(scriptsRoot, this.Python,
             ObjBindMethod(ApplicationActions, "OfferPersonalScriptsInstall"), ObjBindMethod(this.Tooltip, "ShowLaunching"))
-        clipboardTools := ClipboardToolActions(this.PersonalTools, this.Clipboard)
-        this.OpenScreenKeyboard := ObjBindMethod(this, "LaunchScreenKeyboard")
         this.Typer := TextTyper(this.Sender, this.ImeApi)
         this.Editor := TextEditor(this.Sender, this.Clipboard)
         this.ClipboardActions := ClipboardActions(this.Clipboard, this.Typer, this.Sender, this.Tooltip)
         this.TextActions := TextActions(this.Editor, this.Clipboard, this.Sender, this.Tooltip)
         this.Pointer := PointerActions(this.MouseSender, this.MouseSettings)
-        this.ToolCommands := Map(
-            "windowInspector", ObjBindMethod(WindowInspectorActions(this.PersonalTools), "Open"),
-            "unicodeInspector", ObjBindMethod(clipboardTools, "Open", ClipboardToolActions.UnicodeInspector),
-            "textProcessor", ObjBindMethod(clipboardTools, "Open", ClipboardToolActions.TextProcessor),
-            "solidMask", ObjBindMethod(this, "LaunchScreenMask", "--solid"),
-            "hollowMask", ObjBindMethod(this, "LaunchScreenMask", "--hollow"))
+        clipboardTools := ClipboardToolActions(this.Clipboard)
+        argumentsFor := Map(
+            "keyboard", ObjBindMethod(this, "ScreenKeyboardArguments"),
+            "windowInspector", ObjBindMethod(WindowInspectorActions, "Arguments"),
+            "unicodeInspector", ObjBindMethod(clipboardTools, "Arguments", true),
+            "textProcessor", ObjBindMethod(clipboardTools, "Arguments", false),
+            "solidMask", (*) => ["--solid"], "hollowMask", (*) => ["--hollow"])
+        this.ToolCommands := Map()
+        for id in PersonalScripts.Tools
+            this.ToolCommands[id] := this.PersonalTools.Command(id, argumentsFor.Get(id, 0))
         this.Windows := WindowActions(this.Tooltip, this.WindowSettings)
         this.Keys := KeyboardActions(this.Sender, this.Tooltip)
         this.PathActions := PathMenuActions(this.Tooltip, ObjBindMethod(ShellTools, "Open"))
@@ -59,7 +66,7 @@ class App {
             CapsPolicy.Aliases(this.Settings), ObjBindMethod(this.Ime, "ToggleLanguage"))
         this.Input.Wheel.SetEnabled(this.MouseSettings.wheelDeltaAdaptation)
         this.Paths := PopupMenuView(PathMenuBindings.Create(root), ObjBindMethod(this.PathActions, "Open"))
-        HotkeyBindings.Register(this.Registry, this.Diagnostics, this.Ime, this.OpenScreenKeyboard, this.Anki, this.Touchpad, this.Wheel,
+        HotkeyBindings.Register(this.Registry, this.Diagnostics, this.Ime, this.ToolCommands["keyboard"], this.Anki, this.Touchpad, this.Wheel,
             this.Sender, this.ClipboardActions, this.TextActions, this.MouseSender, this.Pointer, this.Windows, this.Keys, this.Paths, this.ToolCommands)
         this.Input.Start()
         this.Mouse := MouseController(this.MouseSettings, this.MouseSender)
@@ -77,19 +84,25 @@ class App {
         this.Config.SaveAll()
         this.Errors.Start()
         Persistent()
+        problem := this.PersonalTools.StartupProblem
+        if fellBack {
+            notice := "未找到打包的 Python，已回退到 Conda 环境「" this.Python.Environment "」。"
+                . "`n解释器：" this.Python.Executable "`n已关闭「优先使用打包的python」。"
+            if problem
+                problem .= "`n`n" notice
+            else
+                MsgBox(notice, "Python 环境回退", "Icon!")
+        }
+        if problem
+            this.PersonalTools.WarnMissing.Call(problem, PersonalScripts.ProjectUrl)
     }
 
     static CreateTray() {
         commands := Map(
-            "keyboard", this.OpenScreenKeyboard,
+            "ankiHotkeys", ObjBindMethod(this.SettingActions, "Toggle", this.Settings, "ankiHotkeys"),
             "paths", ObjBindMethod(this.Paths, "Show"),
-            "autoTyper", ObjBindMethod(this.PersonalTools, "Launch", "tools\input-and-text\auto-typer.py"),
-            "keyboardRemapper", ObjBindMethod(this.PersonalTools, "Launch", "tools\windows\keyboard-remapper.py"),
-            "systemEventViewer", ObjBindMethod(this.PersonalTools, "Launch", "tools\others\system-event-viewer.py"),
-            "imageOcr", ObjBindMethod(this.PersonalTools, "Launch", "tools\document-processing\image-to-text-and-formula.py"),
-            "matrixViewer", ObjBindMethod(this.PersonalTools, "Launch", "tools\research\matrix-viewer.py"),
-            "rcloneSync", ObjBindMethod(this.PersonalTools, "LaunchConsole", "tools\network\rclone-sync.py"),
-            "runScript", ObjBindMethod(this.PersonalTools, "LaunchConsole", "run-script.py"),
+            "interpreter", ObjBindMethod(this, "ShowInterpreter"),
+            "preferBundled", ObjBindMethod(this, "ToggleBundledPython"),
             "mouse", ObjBindMethod(this.Mouse, "ToggleFunctionKeys"),
             "xbuttons", ObjBindMethod(this.SettingActions, "Toggle", this.MouseSettings, "xButtonMapping", ObjBindMethod(this.XButtons, "SetMappingEnabled")),
             "reverse", ObjBindMethod(this.SettingActions, "Toggle", this.MouseSettings, "reverseHorizontal"),
@@ -104,6 +117,8 @@ class App {
         for id, command in this.ToolCommands
             commands[id] := command
         checks := Map(
+            "ankiHotkeys", ObjBindMethod(SettingsActions, "Read", this.Settings, "ankiHotkeys"),
+            "preferBundled", ObjBindMethod(SettingsActions, "Read", this.PythonSettings, "preferBundled"),
             "mouse", ObjBindMethod(this.Mouse, "FunctionKeysEnabled"),
             "xbuttons", ObjBindMethod(SettingsActions, "Read", this.MouseSettings, "xButtonMapping"),
             "reverse", ObjBindMethod(SettingsActions, "Read", this.MouseSettings, "reverseHorizontal"),
@@ -128,18 +143,40 @@ class App {
                 checks[id] := ObjBindMethod(SettingsActions, "Equals", this.ImeSettings, property, method)
             }
         }
-        editors := SettingInputs.Create(this.MouseSettings, this.WindowSettings, this.PythonSettings, this.PersonalScriptsSettings)
-        apply := Map("condaEnvironment", ObjBindMethod(this.Python, "SetEnvironment"))
-        for item in editors {
-            dialog := SettingsInputDialog(item.Label, item.Rule)
-            commands[item.Key] := ObjBindMethod(this.SettingActions, "Edit", dialog, item.Settings, item.Key, apply.Get(item.Key, 0))
+        editors := SettingInputs.Create(this.MouseSettings, this.WindowSettings)
+        pythonEditors := SettingInputs.Python(this.PythonSettings, this.PersonalScriptsSettings)
+        for group in [editors, pythonEditors] {
+            apply := group == pythonEditors ? ObjBindMethod(ApplicationActions, "ConfirmRestart") : 0
+            for item in group {
+                dialog := SettingsInputDialog(item.Label, item.Rule)
+                commands[item.Key] := ObjBindMethod(this.SettingActions, "Edit", dialog, item.Settings, item.Key, apply)
+            }
         }
-        this.Tray := TrayView(this.Root, TrayBindings.Create(commands, checks, editors), checks["pause"])
+        this.Tray := TrayView(this.Root, TrayBindings.Create(commands, checks, editors), checks["pause"], this.PersonalTools.Missing)
+        if !this.Python.BundledExecutable
+            this.Tray.Disable("preferBundled")
     }
 
-    static LaunchScreenMask(shape, *) => this.PersonalTools.Launch("tools\others\screen-mask.py", [shape])
+    static ToggleBundledPython(*) {
+        if !FileSystem.IsFile(this.Python.BundledExecutable) {
+            this.Tray.Disable("preferBundled")
+            throw TargetError("未找到打包的 Python。请确认 PersonalScripts 启动器目录中有 deps\python\python.exe，然后重启软件。")
+        }
+        this.SettingActions.Toggle(this.PythonSettings, "preferBundled", ObjBindMethod(ApplicationActions, "ConfirmRestart"))
+    }
 
-    static LaunchScreenKeyboard(*) {
+    static ShowInterpreter(*) {
+        python := this.Python
+        if python.Executable {
+            message := (python.Bundled ? "PersonalScripts 打包环境" : "Conda 环境") "`nPython 解释器：" python.Executable
+            if !python.Bundled
+                message .= "`nConda 路径：" python.CondaPath "`nConda 环境名称：" python.Environment
+        } else
+            message := "本次启动未找到 Python 解释器。"
+        MsgBox(message, "当前 Python 环境", "Iconi")
+    }
+
+    static ScreenKeyboardArguments(*) {
         arguments := []
         for key in ["F24", "CapsLock", "F1"] {
             property := CapsPolicy.ConfigurableAliases[key]
@@ -148,7 +185,7 @@ class App {
                 break
             }
         }
-        return this.PersonalTools.Launch("tools\input-and-text\screen-keyboard.py", arguments)
+        return arguments
     }
 
     static ApplyLayerKeys(*) {
@@ -160,8 +197,6 @@ class App {
         this.ApplyLayerKeys()
         this.XButtons.SetMappingEnabled(this.MouseSettings.xButtonMapping)
         this.Input.Wheel.SetEnabled(this.MouseSettings.wheelDeltaAdaptation)
-        if this.Python.Environment != this.PythonSettings.condaEnvironment
-            this.Python.SetEnvironment(this.PythonSettings.condaEnvironment)
     }
 
     static Stop(*) {

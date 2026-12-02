@@ -1,39 +1,63 @@
-﻿; 从 Conda 的环境记录定位解释器；启动或切换环境时查找，GUI 按需启动。
+﻿; 启动时选择解释器和子进程环境，GUI 与控制台复用同一次选择。
 class PythonRuntime {
     static GuiMode := 1
     static HiddenMode := 0
     static ConsoleMode := 2
     static CreateNewConsole := 0x10
-    __New(environment) {
-        this.SetEnvironment(environment)
-    }
+    static CondaCommands := ["conda.exe", "conda.bat"]
 
-    SetEnvironment(environment) {
+    __New(environment, condaPath := "", root := "", preferBundled := true) {
         this.Environment := environment
-        this.Executable := PythonRuntime.Resolve(environment)
+        this.ChildEnv := Map()
+        if root != ""
+            this.ChildEnv["PYTHONPATH"] := root
+        bin := root "\deps\python"
+        this.BundledExecutable := root != "" && FileSystem.IsFile(bin "\python.exe") ? bin "\python.exe" : ""
+        this.Bundled := preferBundled && this.BundledExecutable != ""
+        this.CondaPath := ""
+        if this.Bundled {
+            this.Executable := this.BundledExecutable
+            this.ChildEnv["PYTHONHOME"] := ""
+            this.ChildEnv["PYTHONNOUSERSITE"] := "1"
+            this.ChildEnv["PATH"] := bin "\Scripts;" bin ";" EnvGet("PATH")
+        } else {
+            this.Executable := PythonRuntime.Resolve(environment, condaPath, &launcher)
+            this.CondaPath := launcher
+        }
+        SplitPath(this.Executable,, &directory)
+        guiExe := directory "\pythonw.exe"
+        this.GuiExecutable := this.Executable != "" && FileSystem.IsFile(guiExe) ? guiExe : ""
     }
 
-    static Resolve(name) {
-        candidates := []
-        if prefix := EnvGet("CONDA_PREFIX")
-            candidates.Push(prefix)
-        if conda := EnvGet("CONDA_EXE") {
-            SplitPath(conda,, &scripts)
-            SplitPath(scripts,, &base)
-            candidates.Push(base, base "\envs\" name)
-        }
-        environments := EnvGet("USERPROFILE") "\.conda\environments.txt"
-        if FileExist(environments) {
-            for line in StrSplit(FileRead(environments, "UTF-8"), "`n", "`r") {
-                if Trim(line) != ""
-                    candidates.Push(Trim(line))
+    static Resolve(name, condaPath := "", &launcher := unset) {
+        launcher := FileSystem.FindConfigured(condaPath, this.CondaCommands)
+        if !launcher
+            return ""
+        SplitPath(launcher, &command, &directory)
+        SplitPath(directory, &folder, &parent)
+        base := folder = "Scripts" || folder = "condabin" ? parent : directory
+        if name = "base" && FileSystem.IsFile(base "\python.exe") && DirExist(base "\conda-meta")
+            return base "\python.exe"
+        ; 由所选 Conda 提供环境搜索顺序，包括用户自定义的 envs_dirs。
+        conda := command = "conda.bat" ? base "\Scripts\conda.exe" : launcher
+        try {
+            process := ComObject("WScript.Shell").Exec(this.Quote(conda) " info --json")
+            info := JsonGo.Parse(process.StdOut.ReadAll())
+            if name = "base"
+                candidates := [info["root_prefix"]]
+            else {
+                if RegExMatch(name, '[\\/:*?"<>|]') || name == "." || name == ".."
+                    return ""
+                candidates := []
+                for directory in info["envs_dirs"]
+                    candidates.Push(directory "\" name)
             }
-        }
-        for directory in candidates {
-            SplitPath(directory, &leaf)
-            isBase := FileExist(directory "\Scripts\conda.exe") || FileExist(directory "\condabin\conda.bat")
-            if (name == "base" ? isBase : leaf == name) && FileExist(directory "\python.exe")
-                return directory "\python.exe"
+            for directory in candidates {
+                if FileSystem.IsFile(directory "\python.exe")
+                    return directory "\python.exe"
+            }
+        } catch Error {
+            return ""
         }
         return ""
     }
@@ -41,7 +65,7 @@ class PythonRuntime {
     Launch(script, arguments := [], workingDirectory := "", mode := PythonRuntime.GuiMode) {
         if this.Executable == ""
             throw Error("未找到 Conda 环境：" this.Environment)
-        executable := mode == PythonRuntime.GuiMode ? StrReplace(this.Executable, "\python.exe", "\pythonw.exe") : this.Executable
+        executable := mode == PythonRuntime.GuiMode && this.GuiExecutable ? this.GuiExecutable : this.Executable
         command := PythonRuntime.Quote(executable)
         if mode == PythonRuntime.ConsoleMode {
             SplitPath(A_LineFile,, &libraryDir)
@@ -50,10 +74,22 @@ class PythonRuntime {
         command .= " " PythonRuntime.Quote(script)
         for argument in arguments
             command .= " " PythonRuntime.Quote(argument)
-        if mode == PythonRuntime.ConsoleMode
-            return PythonRuntime.RunInConsole(command, workingDirectory)
-        Run(command, workingDirectory, mode == PythonRuntime.HiddenMode ? "Hide" : "", &pid)
-        return pid
+        saved := Map(), previousCritical := A_IsCritical
+        Critical("On")
+        try {
+            for key, value in this.ChildEnv {
+                saved[key] := EnvGet(key)
+                EnvSet(key, value)
+            }
+            if mode == PythonRuntime.ConsoleMode
+                return PythonRuntime.RunInConsole(command, workingDirectory)
+            Run(command, workingDirectory, mode == PythonRuntime.HiddenMode || !this.GuiExecutable ? "Hide" : "", &pid)
+            return pid
+        } finally {
+            for key, value in saved
+                EnvSet(key, value)
+            Critical(previousCritical)
+        }
     }
 
     static RunInConsole(command, directory) {
