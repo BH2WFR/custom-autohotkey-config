@@ -10,7 +10,6 @@
 
     CanHandle(key, *) => this.Held.Has(key) || (this.Enabled && this.FunctionKeys)
     IsHeld(key, *) => this.Held.Has(key)
-    ReverseEnabled(*) => this.Enabled && this.Settings.reverseHorizontal
     TransparencyEnabled(*) => this.Enabled && this.Settings.winWheelTransparency
 
     MiddleKeyDown(key, *) {
@@ -55,7 +54,38 @@
             this.ReleaseMiddle()
     }
 
-    Horizontal(direction, count := 1) => this.Actions.Scroll(direction == "WheelLeft" ? "WheelRight" : "WheelLeft", count)
+    WheelAction(accumulator, key, route, action, *) {
+        previous := Critical("On")
+        try {
+            count := this.Settings.wheelActionDeltaAdaptation ? accumulator.Take(key, A_EventInfo, route) : 1
+            if count
+                action.Call(count)
+        } finally Critical(previous)
+    }
+
+    CanMapScroll(horizontal, *) => this.Enabled && ((horizontal && this.Settings.reverseHorizontal)
+        || (this.Settings.windowWheelDeltaAdaptation && MouseSender.ExternalScrollTarget()))
+
+    MapScroll(accumulator, key, horizontal, *) {
+        previous := Critical("On")
+        try {
+            delta := A_EventInfo
+            count := 1
+            if this.Settings.windowWheelDeltaAdaptation && (target := MouseSender.ExternalScrollTarget()) {
+                ; Ctrl+滚轮缩放等操作不能沿用普通滚动留下的余量。
+                route := "scroll/" GetKeyState("Ctrl") GetKeyState("Shift") GetKeyState("Alt")
+                    . (GetKeyState("LWin") || GetKeyState("RWin"))
+                count := accumulator.Take(key, delta, route, target)
+                delta := WheelAccumulator.DeltaPerNotch
+            }
+            if key == "WheelDown" || key == "WheelLeft"
+                delta := -delta
+            if horizontal && this.Settings.reverseHorizontal
+                delta := -delta
+            loop count
+                this.Actions.ScrollDelta(horizontal, delta)
+        } finally Critical(previous)
+    }
 
     ResetInput() {
         this.ReleaseMiddle()

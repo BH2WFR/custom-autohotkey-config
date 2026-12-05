@@ -92,6 +92,22 @@ class AppTests {
     }
 
     static Run() {
+        if A_Args.Length && A_Args[1] == "--wheel-receiver" {
+            window := Gui("+AlwaysOnTop", "Wheel receiver")
+            record(wParam, lParam, msg, hwnd) {
+                delta := (wParam >> 16) & 0xFFFF
+                window.Title .= "|" (msg == 0x20A ? "v" : "h") (delta < 0x8000 ? delta : delta - 0x10000)
+                return 0
+            }
+            for msg in [0x20A, 0x20E]
+                OnMessage(msg, record)
+            OnMessage(0x8001, (flags, delta, *) => DllCall("mouse_event", "UInt", flags, "UInt", 0, "UInt", 0, "Int", delta, "UPtr", 0))
+            window.OnEvent("Close", (*) => ExitApp())
+            window.Show("w240 h120")
+            SetTimer((*) => ExitApp(), -30000)
+            WinWaitClose(window.Hwnd)
+            return
+        }
         if A_Args.Length && A_Args[1] == "--live-keyboard-launch" {
             this.ScreenKeyboardHotkey()
             FileAppend("PASS: CapsLock+S and F24+S displayed the keyboard via the running main script`n", "*")
@@ -111,8 +127,19 @@ class AppTests {
             "Path menu follows the on-screen keyboard in the tray")
         appsMenu := App.Tray.Entries["ankiHotkeys"].Menu
         appsIndex := this.MenuHas(A_TrayMenu, "应用专用设置")
-        this.Assert(appsIndex && appsIndex + 1 == this.MenuHas(A_TrayMenu, "Python 设置")
-            && DllCall("GetSubMenu", "Ptr", A_TrayMenu.Handle, "Int", appsIndex - 1, "Ptr") == appsMenu.Handle, "App settings above Python settings")
+        wheelIndex := this.MenuHas(A_TrayMenu, "鼠标滚轮相关")
+        this.Assert(appsIndex && appsIndex + 1 == wheelIndex && wheelIndex + 1 == this.MenuHas(A_TrayMenu, "Python 设置")
+            && DllCall("GetSubMenu", "Ptr", A_TrayMenu.Handle, "Int", appsIndex - 1, "Ptr") == appsMenu.Handle, "Tray settings order")
+        wheelMenu := App.Tray.Entries["mouse"].Menu
+        modes := App.Tray.Entries["wheelActionDeltaAdaptation"].Menu
+        this.Assert(DllCall("GetSubMenu", "Ptr", A_TrayMenu.Handle, "Int", wheelIndex - 1, "Ptr") == wheelMenu.Handle
+            && DllCall("GetSubMenu", "Ptr", wheelMenu.Handle, "Int", 3, "Ptr") == modes.Handle, "Wheel and adaptation submenus")
+        for pos in [2, 5]
+            this.Assert(DllCall("GetMenuState", "Ptr", wheelMenu.Handle, "UInt", pos - 1, "UInt", 0x400) & 0x800, "Wheel menu separator at " pos)
+        for id, pos in Map("mouse", 1, "reverse", 3, "transparency", 6)
+            this.Assert(this.MenuHas(wheelMenu, App.Tray.Entries[id].Item.Label) == pos, "Wheel menu position for " id)
+        this.Assert(this.MenuHas(modes, "任务栏调音量、Win + 滚轮调透明度时") == 1 && this.MenuHas(modes, "普通窗口中") == 2,
+            "Both scrolling contexts are selectable")
         remoteMenu := App.Tray.Entries["remote/F1"].Menu
         this.Assert(DllCall("GetSubMenu", "Ptr", appsMenu.Handle, "Int", this.MenuHas(appsMenu, "远程桌面/虚拟机中的 Layer") - 1, "Ptr") == remoteMenu.Handle,
             "Remote modes are grouped with Anki")
@@ -187,6 +214,11 @@ class AppTests {
             FileAppend("PASS: " this.Count " native tray tool assertions" Chr(10), "*", "UTF-8")
             return
         }
+        if A_Args.Length && A_Args[1] == "--wheel-only" {
+            this.ExternalWheel()
+            FileAppend("PASS: " this.Count " tray and native wheel assertions`n", "*")
+            return
+        }
         this.LayerKeySettings()
         if A_Args.Length && A_Args[1] == "--settings-only" {
             this.ReloadSettings()
@@ -203,9 +235,9 @@ class AppTests {
         }
         this.Assert(InStr(A_IconFile, "MainIcon.ico"), "Normal icon loaded")
         this.Assert(A_TrayMenu.Default == "&Open", "Default tray action opens native AHK window")
-        for id in ["mouse", "config", "readConfig"]
+        for id in ["config", "readConfig"]
             this.Assert(App.Tray.Entries[id].Menu == A_TrayMenu, "Frequent toggle stays at root: " id)
-        for id in ["xbuttons", "reverse", "wheelDeltaAdaptation", "transparency", "autorun", "ime/chineseToggle/api", "remote/F1"]
+        for id in ["xbuttons", "reverse", "windowWheelDeltaAdaptation", "transparency", "autorun", "ime/chineseToggle/api", "remote/F1"]
             this.Assert(App.Tray.Entries[id].Menu != A_TrayMenu, "Settings are in submenus: " id)
         this.Assert(this.MenuHas(A_TrayMenu, "&Open") && this.MenuHas(A_TrayMenu, "&Window Spy")
             && this.MenuHas(A_TrayMenu, "&Reload Script") && this.MenuHas(A_TrayMenu, "E&xit"), "Native AHK tools and lifecycle entries retained")
@@ -366,8 +398,82 @@ class AppTests {
         return false
     }
 
+    static ExternalWheel() {
+        CoordMode("Mouse", "Screen")
+        MouseGetPos(&savedX, &savedY)
+        previous := WinExist("A")
+        Run('"' A_AhkPath '" /force "' A_ScriptFullPath '" --wheel-receiver',,, &pid)
+        target := WinWait("Wheel receiver ahk_pid " pid,, 3)
+        try {
+            this.Assert(target, "Independent wheel receiver is ready")
+            WinActivate(target)
+            this.Assert(WinWaitActive(target,, 2), "Wheel receiver is active")
+            WinGetPos(&x, &y, &w, &h, target)
+            MouseMove(x + w // 2, y + h // 2, 0)
+            Sleep(50)
+            this.Assert(MouseSender.ExternalScrollTarget() == target, "External window receives the wheel")
+            packet(delta, horizontal := false) {
+                MouseMove(x + w // 2, y + h // 2, 0)
+                PostMessage(0x8001, horizontal ? 0x1000 : 0x800, delta,, target)
+                Sleep(100)
+            }
+            packet(30)
+            this.Assert(WinGetTitle(target) == "Wheel receiver|v30", "Default preserves fine scrolling: " WinGetTitle(target))
+            App.Tray.Invoke("windowWheelDeltaAdaptation")
+            packet(30)
+            packet(-60, true)
+            this.Assert(WinGetTitle(target) == "Wheel receiver|v30", "Partial deltas on both axes are suppressed")
+            packet(90)
+            packet(-60, true)
+            packet(-240)
+            result := "Wheel receiver|v30|v120|h-120|v-120|v-120"
+            this.Assert(WinGetTitle(target) == result, "One signed 120 event per notch: " WinGetTitle(target))
+            App.Tray.Invoke("reverse")
+            packet(-60, true)
+            packet(-60, true)
+            App.Tray.Invoke("windowWheelDeltaAdaptation")
+            packet(45, true)
+            this.Assert(WinGetTitle(target) == result "|h120|h-45", "Reversal preserves the selected resolution")
+            App.Tray.Invoke("windowWheelDeltaAdaptation")
+            localWindow := Gui("+AlwaysOnTop", "Local wheel test")
+            received := []
+            collect(wParam, *) => received.Push(wParam >> 16)
+            OnMessage(0x20A, collect)
+            try {
+                localWindow.Show("x" x " y" y " w240 h120")
+                WinActivate(localWindow.Hwnd)
+                this.Assert(WinWaitActive(localWindow.Hwnd,, 2) && !MouseSender.ExternalScrollTarget(), "Local window excluded")
+                packet(30)
+                this.Assert(received.Length == 1 && received[1] == 30, "Script window receives original delta")
+            } finally {
+                OnMessage(0x20A, collect, 0)
+                localWindow.Destroy()
+            }
+            taskbar := WinExist("ahk_class Shell_TrayWnd")
+            WinGetPos(&x, &y, &w, &h, taskbar)
+            keys := []
+            sender := App.Wheel.Sender
+            App.Wheel.Sender := {Send: (self, key) => keys.Push(key)}
+            try {
+                packet(30)
+                this.Assert(!keys.Length, "Taskbar waits for a full notch while ordinary-window adaptation is on")
+                packet(90)
+                this.Assert(keys.Length == 1 && keys[1] == "{Volume_Up 1}", "Taskbar completes one volume step")
+                App.Tray.Invoke("wheelActionDeltaAdaptation")
+                packet(-30)
+                this.Assert(keys.Length == 2 && keys[2] == "{Volume_Down 1}", "Taskbar can act on each packet independently")
+            } finally App.Wheel.Sender := sender
+        } finally {
+            if target && WinExist(target)
+                WinClose(target)
+            MouseMove(savedX, savedY, 0)
+            if previous && WinExist(previous)
+                WinActivate(previous)
+        }
+    }
+
     static LayerKeySettings() {
-        other := App.Tray.Entries["reverse"].Menu
+        other := App.Tray.Entries["xbuttons"].Menu
         submenu := DllCall("GetSubMenu", "Ptr", other.Handle, "Int", this.MenuHas(other, "Layer 键设置") - 1, "Ptr")
         this.Assert(other.Handle == DllCall("GetSubMenu", "Ptr", A_TrayMenu.Handle, "Int",
             this.MenuHas(A_TrayMenu, "其他设置") - 1, "Ptr"), "Layer key settings are under Other settings")
@@ -741,20 +847,27 @@ class AppTests {
     }
 
     static ReloadSettings() {
-        this.Assert(!App.Input.Wheel.Enabled, "Wheel delta adaptation defaults off")
-        App.Tray.Invoke("wheelDeltaAdaptation")
+        this.Assert(!App.MouseSettings.windowWheelDeltaAdaptation && App.MouseSettings.wheelActionDeltaAdaptation, "Independent wheel defaults")
+        App.Tray.Invoke("windowWheelDeltaAdaptation")
+        this.Assert(App.MouseSettings.wheelActionDeltaAdaptation, "Enabling normal-window adaptation preserves action mode")
+        App.Tray.Invoke("wheelActionDeltaAdaptation")
         data := Config.LoadJson(App.Config.Path)
-        wheelEntry := App.Tray.Entries["wheelDeltaAdaptation"]
+        wheelEntry := App.Tray.Entries["windowWheelDeltaAdaptation"]
         position := this.MenuHas(wheelEntry.Menu, wheelEntry.Item.Label) - 1
-        this.Assert(App.Input.Wheel.Enabled && data["Mouse"]["wheelDeltaAdaptation"] == 1
+        this.Assert(App.MouseSettings.windowWheelDeltaAdaptation && data["Mouse"]["windowWheelDeltaAdaptation"] == 1
+            && data["Mouse"]["wheelActionDeltaAdaptation"] == 0 && !App.Tray.Entries["wheelActionDeltaAdaptation"].Item.Checked.Call()
             && (DllCall("GetMenuState", "Ptr", wheelEntry.Menu.Handle, "UInt", position, "UInt", 0x400) & 8),
             "Tray applies, checks and saves wheel delta adaptation")
-        data["Mouse"].Delete("wheelDeltaAdaptation")
+        data["Mouse"].Delete("windowWheelDeltaAdaptation")
+        data["Mouse"].Delete("wheelActionDeltaAdaptation")
+        data["Mouse"]["wheelDeltaAdaptation"] := 1 ; 旧开关只曾用于热键，升级后普通窗口仍保留原始滚动。
         Config.SaveJson(data, App.Config.Path)
         App.Tray.Invoke("readConfig")
-        this.Assert(!App.Input.Wheel.Enabled && !(DllCall("GetMenuState", "Ptr", wheelEntry.Menu.Handle,
+        this.Assert(!App.MouseSettings.windowWheelDeltaAdaptation && App.Tray.Entries["wheelActionDeltaAdaptation"].Item.Checked.Call()
+            && !(DllCall("GetMenuState", "Ptr", wheelEntry.Menu.Handle,
             "UInt", position, "UInt", 0x400) & 8), "Reloading a legacy config restores the default wheel mode and check mark")
-        data["Mouse"]["wheelDeltaAdaptation"] := 0
+        data["Mouse"]["windowWheelDeltaAdaptation"] := 0
+        data["Mouse"]["wheelActionDeltaAdaptation"] := 1
         activePython := App.Python.Executable
         environment := data["Python"]["condaEnvironment"]
         data["Keyboard"]["f1Alias"] := 0
@@ -900,8 +1013,6 @@ class AppTests {
         mouse.KeyUp("F4")
         this.Assert(actions.Events.Length == 6, "Scroll keys emit once per press")
         this.Assert(actions.Events[5] == "WheelUp 1" && actions.Events[6] == "WheelDown 1", "F3/F4 directions")
-        mouse.Horizontal("WheelLeft", 2)
-        this.Assert(actions.Events[7] == "WheelRight 2", "Horizontal direction reversed with its notch count")
         mouse.MiddleKeyDown("F2")
         mouse.ResetInput()
         this.Assert(actions.Events[-1] == "up" && !mouse.MiddleDown && !mouse.Held.Count && mouse.FunctionKeys, "Reset releases simulated middle and preserves mode")

@@ -23,8 +23,7 @@ class TrayBindings {
                 this.Item("imageOcr", "图片文字与公式识别", commands, checks),
                 this.Item("matrixViewer", "矩阵查看器", commands, checks), "",
                 this.Item("runScript", "run-script 启动器", commands, checks)]},
-            "",
-            this.Item("mouse", "F2 中键 / F3 向上滚动 / F4 向下滚动", commands, checks)
+            ""
         ]
         remote := []
         for mode in ["CapsLock", "F1", "F24", "layer"] {
@@ -48,14 +47,18 @@ class TrayBindings {
             }
             ime.Push({Label: definition.Label, Items: choices})
         }
+        wheel := [
+            this.Item("mouse", "F2 中键 / F3 向上滚动 / F4 向下滚动", commands, checks), "",
+            this.Item("reverse", "反转横向滚动", commands, checks),
+            {Label: "平滑滚动转逐格滚动（触控板适配）", Items: [
+                this.Item("wheelActionDeltaAdaptation", "任务栏调音量、Win + 滚轮调透明度时", commands, checks),
+                this.Item("windowWheelDeltaAdaptation", "普通窗口中", commands, checks)]}, "",
+            this.Item("transparency", "Win + 滚轮调节窗口透明度", commands, checks)]
         settings := [
             {Label: "Layer 键设置", Items: [this.Item("capslock", "CapsLock 作为 Layer 键", commands, checks),
                 this.Item("f1", "F1 作为 Layer 键", commands, checks),
                 this.Item("f24", "F24 作为 Layer 键", commands, checks)]},
             this.Item("xbuttons", "侧键映射", commands, checks),
-            this.Item("reverse", "反转横向滚动", commands, checks),
-            this.Item("wheelDeltaAdaptation", "滚轮 delta 适配", commands, checks),
-            this.Item("transparency", "Win + 滚轮调节窗口透明度", commands, checks),
             {Label: "输入法", Items: ime}, ""]
         for item in editors
             settings.Push(this.Item(item.Key, item.Label "…", commands, checks))
@@ -66,7 +69,8 @@ class TrayBindings {
             this.Item("condaPath", "Conda路径", commands, checks), this.Item("condaEnvironment", "Conda环境名称", commands, checks)]
         apps := [this.Item("ankiHotkeys", "Anki 专用热键", commands, checks),
             {Label: "远程桌面/虚拟机中的 Layer", Items: remote}]
-        items.Push({Label: "应用专用设置", Items: apps}, {Label: "Python 设置", Items: python}, {Label: "其他设置", Items: settings, Icon: this.SettingsIcon, IconIndex: 1}, "",
+        items.Push({Label: "应用专用设置", Items: apps}, {Label: "鼠标滚轮相关", Items: wheel},
+            {Label: "Python 设置", Items: python}, {Label: "其他设置", Items: settings, Icon: this.SettingsIcon, IconIndex: 1}, "",
             this.Item("config", "打开配置目录", commands, checks, this.ShellIcons, this.FolderIconIndex),
             this.Item("readConfig", "重新读取配置", commands, checks, this.ShellIcons, this.RefreshIconIndex),
             this.Item("help", "热键说明", commands, checks, "Menu_Help.ico"), "",

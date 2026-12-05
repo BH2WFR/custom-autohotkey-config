@@ -43,13 +43,13 @@
 - `caps_policy.ahk` 按窗口组和 `RemoteDesktop.capsMode` 路由所有启用的别名。对 `mstsc.exe` 仅匹配 `TscShellContainerClass`。切换模式不重装钩子；转发按下与抬起固定同一目标，共用目标的别名全部松开才发送抬起，暂停和退出时释放转发键。
 - `actions/xbuttons.ahk` 管理侧键生命周期，`apps/xbuttons.ahk` 按窗口组同时选择动作和提示。将 `Keys`、`Tips` 直接写在规则中，原始穿透及未执行动作不提示。CAJ/PowerISO 各自持有布局，`lib/window_geometry.ahk` 和 `lib/window_automation.ahk` 负责缩放、控件点击和点击序列，自动点击后恢复指针位置。
 - `MiddleDragPolicy` 选择按键，`MiddleDragController` 管理按下到抬起，窗口切换不改变释放对象。指针移动按物理像素计算，不显示 Tooltip。
-- `rules/wheel.ahk` 优先处理 Layer，其次处理 Win，最后处理任务栏上的无修饰键滚轮。`lib/touchpad.ahk` 注入双触点，接触面积随触点更新并保持有效。`TouchpadActions` 管理轨迹及暂停、失败收尾。不得通过拦截右键或发送 Esc 掩盖误触。
+- 滚轮按 Layer、Win 透明度、任务栏音量、普通窗口的顺序匹配，外部窗口与音量/透明度的逐格设置独立。`lib/touchpad.ahk` 注入双触点，接触面积随触点更新并保持有效。`TouchpadActions` 管理轨迹及暂停、失败收尾。不得通过拦截右键或发送 Esc 掩盖误触。
 - `WindowActions` 实例持有穿透状态，失效句柄及时清理。批量操作先验证目标，动作入口捕获窗口、系统 API 和剪贴板错误，通过注入的 `TooltipPresenter` 或对话框反馈原因。
 - 基础库向上抛错，`core/runtime_errors.ahk` 以 Tooltip 报告未处理异常并结束当前动作。`finally` 恢复剪贴板、输入法及修饰键；触点和模拟按键在成功释放后才清空状态，某控制器清理失败时继续清理其余控制器。
 
 ## 托盘、界面与外部工具
 
-- `rules/tray.ahk` 维护菜单布局。保留 AHK 原生菜单和双击 Open。功能键鼠标映射放顶层，「打开配置目录」和「重新读取配置」相邻，前面加分隔线；这两项及「其他设置」用系统图标。启动、运行、自定义暂停分别用 `MainBusy.ico`、`MainIcon.ico`、`MainSuspend.ico`，不冻结图标，原生 Suspend/Pause 沿用 AHK 状态图标。
+- `rules/tray.ahk` 维护菜单布局。保留 AHK 原生菜单和双击 Open。「鼠标滚轮相关」紧邻「Python 设置」上方，「打开配置目录」和「重新读取配置」相邻，前面加分隔线；这两项及「其他设置」用系统图标。启动、运行、自定义暂停分别用 `MainBusy.ico`、`MainIcon.ico`、`MainSuspend.ico`，不冻结图标，原生 Suspend/Pause 沿用 AHK 状态图标。
 - 「其他工具」紧随「快捷路径与系统工具」。在灰色标题「以下为 PersonalScripts 工具」下按键盘与文字、系统、文件与同步、其他工具平铺分组，组间加分隔线。窗口信息紧跟系统事件查看器，屏幕遮挡器设两个创建子项，run-script 启动器在末尾单列。复杂 GUI 默认另设热键，键盘映射编辑器、系统事件查看器、图片文字与公式识别、矩阵查看器只设托盘入口。
 - 目录项在 `rules/paths.ahk` 声明，`ui/popup_menu.ahk` 渲染原生菜单，`actions/paths.ahk` 执行并提示，`lib/shell.ahk` 查询系统目录、提取图标并启动目标。仅采用系统中与条目对应的图标。
 - 热键和托盘共用启动命令。启动外部 GUI、命令行和系统工具前显示约两秒的「正在启动 工具名，请稍等…」提示并立即启动。新建或唤回的 Python 窗口须取得前台焦点；需保留输入目标的工具只前置显示。
@@ -66,4 +66,4 @@
 - 配置用 `tests/test_json_config.ahk` 验证读写，用 `tests/test_json_interop.py <AHK v2 可执行文件路径>` 验证与 Python 互读。
 - 热键注册、原生输入、菜单 KeyUp 和修饰键恢复分别见 `tests/test_hotkeys.ahk`、`test_input_native.ahk`、`test_caps_menu.ahk`、`test_modifier_restore.ahk`。编辑和输入法用 `test_editing.ahk`、`test_ime.ahk`、`test_typing_ime.ahk` 验证真实编辑控件、剪贴板及输入法状态恢复。
 - 窗口失效和操作中关闭用 `test_window_errors.ahk` 验证，运行期清理用 `test_runtime_errors.ahk` 验证。远程路由、侧键、中键与滚轮分别见 `test_remote.ahk`、`test_xbuttons.ahk`、`test_middle_drag.ahk`、`test_wheel_touchpad.ahk`；`test_touchpad_edge.ahk` 用独立 Edge 页面验证缩放及零右键菜单事件。
-- `tests/test_app.ahk` 检查菜单、图标、设置、鼠标收尾与启动快捷方式。其 `--keyboard-only` 模式验证屏幕键盘两个入口、重复唤回、四层分发和修饰键释放。`test_paths.ahk` 与 `test_personal_scripts.ahk` 分别覆盖目录菜单和外部工具入口。
+- `tests/test_app.ahk` 检查菜单、图标、设置、鼠标收尾与启动快捷方式。`--wheel-only` 用独立窗口接收原生滚轮消息并检查任务栏音量动作，`--keyboard-only` 验证屏幕键盘两个入口、重复唤回、四层分发和修饰键释放。`test_paths.ahk` 与 `test_personal_scripts.ahk` 分别覆盖目录菜单和外部工具入口。

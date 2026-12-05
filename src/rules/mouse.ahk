@@ -14,16 +14,24 @@ class MouseBindings {
             native.Add("*" key, ObjBindMethod(mouse, "ScrollKeyDown", key, direction), ObjBindMethod(mouse, "CanHandle", key))
         for key in ["F2", "F3", "F4"]
             native.Add("*" key " up", ObjBindMethod(mouse, "KeyUp", key), ObjBindMethod(mouse, "IsHeld", key))
+        this.RegisterWheel(native, mouse, input, wheel, windows)
+    }
+
+    static RegisterWheel(native, mouse, input, wheel, windows) {
         addWheel(key, route, action, condition) {
-            native.Add("*" key, ObjBindMethod(input.Wheel, "Dispatch", key, route, action), condition)
+            native.Add("*" key, ObjBindMethod(mouse, "WheelAction", input.Wheel, key, route, action), condition)
         }
-        for direction in ["WheelLeft", "WheelRight"]
-            addWheel(direction, "reverse", ObjBindMethod(mouse, "Horizontal", direction), ObjBindMethod(mouse, "ReverseEnabled"))
         for key, up in Map("WheelUp", true, "WheelDown", false) {
             capsAvailable := ObjBindMethod(input, "CanHandle", key)
             addWheel(key, WheelPolicy.Window, ObjBindMethod(windows, "WheelTransparency", up ? WheelPolicy.TransparencyStep : -WheelPolicy.TransparencyStep),
                 ObjBindMethod(WheelPolicy, "Transparency", mouse, capsAvailable))
             addWheel(key, WheelPolicy.Volume, ObjBindMethod(wheel, "Volume", up), ObjBindMethod(WheelPolicy, "Taskbar", mouse, capsAvailable))
+        }
+        ; 普通窗口映射最后注册，已匹配的 Layer、透明度或音量动作优先。
+        for key in NativeHotkeys.PulseKeys {
+            horizontal := key == "WheelLeft" || key == "WheelRight"
+            native.Add("*" key, ObjBindMethod(mouse, "MapScroll", input.Wheel, key, horizontal),
+                ObjBindMethod(mouse, "CanMapScroll", horizontal))
         }
     }
 }

@@ -4,6 +4,7 @@
 #Include ../src/lib/mouse.ahk
 #Include ../src/lib/touchpad.ahk
 #Include ../src/actions/wheel.ahk
+#Include ../src/actions/mouse.ahk
 #Include ../src/actions/touchpad.ahk
 #Include ../src/rules/wheel.ahk
 #Include ../src/rules/windows.ahk
@@ -54,17 +55,12 @@ class WheelTouchpadTests {
         wheel.Volume(false, 2)
         this.Assert(sender.Events[-1] == "{Volume_Down 2}", "Taskbar sends one system volume key per notch")
         acc := WheelAccumulator()
-        for amount in [30, 120, 240]
-            this.Assert(acc.Take("WheelUp", amount, "volume", 1) == 1, "Default mode treats each wheel message as one action")
-        acc.SetEnabled(true)
         this.Assert(!acc.Take("WheelUp", 60, "volume", 1) && acc.Take("WheelDown", 120, "volume", 1) == 1
             && acc.Take("WheelDown", 240, "volume", 1) == 2 && acc.Take("WheelUp", 60, "volume", 1) == 1,
             "Whole reverse notches act immediately and preserve unfinished fine movement")
         this.Assert(!acc.Take("WheelDown", 100, "volume", 1), "Partial delta pending before toggle")
-        acc.SetEnabled(false)
-        this.Assert(acc.Take("WheelDown", 20, "volume", 1) == 1, "Disabling adaptation takes effect immediately")
-        acc.SetEnabled(true)
-        this.Assert(!acc.Take("WheelDown", 20, "volume", 1), "Re-enabling starts with no remainder")
+        acc.Reset()
+        this.Assert(!acc.Take("WheelDown", 20, "volume", 1), "Reset clears unfinished movement")
         this.Assert(!acc.Take("WheelUp", 90, "window", 1) && !acc.Take("WheelDown", 90, "window", 1), "Opposite partial movements cancel")
         this.Assert(acc.Take("WheelDown", 270, "window", 1) == 2 && acc.Take("WheelDown", 90, "window", 1) == 1, "Negative multi-notch packets preserve their remainder")
         this.Assert(!acc.Take("WheelUp", 119, "window", 1) && !acc.Take("WheelUp", 1, "window", 2), "Different target windows do not share a remainder")
@@ -72,14 +68,25 @@ class WheelTouchpadTests {
         this.Assert(!acc.Take("WheelRight", 119, "reverse", 2) && acc.Take("WheelUp", 1, "volume", 2) == 1
             && acc.Take("WheelRight", 1, "reverse", 2) == 1, "Diagonal scroll accumulates each axis independently")
         for enabled in [false, true] {
-            acc.SetEnabled(enabled)
+            acc.Reset()
+            mouse := MouseController({wheelActionDeltaAdaptation: enabled}, 0)
             for key in ["WheelUp", "WheelDown"] {
                 up := key == "WheelUp"
                 before := sender.Events.Length
                 A_EventInfo := 120
-                acc.Dispatch(key, WheelPolicy.Volume, ObjBindMethod(wheel, "Volume", up))
+                mouse.WheelAction(acc, key, WheelPolicy.Volume, ObjBindMethod(wheel, "Volume", up))
                 this.Assert(sender.Events.Length == before + 1 && sender.Events[-1] == (up ? "{Volume_Up 1}" : "{Volume_Down 1}"),
                     "A standard detent sends exactly one volume key in either mode")
+            }
+            for route in [WheelPolicy.Window, WheelPolicy.Volume] {
+                acc.Reset()
+                steps := []
+                for amount in [30, 90, 240] {
+                    A_EventInfo := amount
+                    mouse.WheelAction(acc, "WheelUp", route, ObjBindMethod(steps, "Push"))
+                }
+                this.Assert(enabled ? steps.Length == 2 && steps[1] == 1 && steps[2] == 2
+                    : steps.Length == 3 && steps[1] == 1 && steps[2] == 1 && steps[3] == 1, "Independent action adaptation: " route)
             }
         }
         this.Assert(WheelPolicy.Resolve(true, true, Map("LWin", true), true) == WheelPolicy.Caps, "Caps takes precedence over Win and taskbar")

@@ -188,7 +188,7 @@ class HotkeyInput {
         if !this.Triggers.AllowsLayer(hwnd)
             return
         context := HotkeyContext(key, modifiers, this.State.Triggers(), hwnd)
-        if IsSet(wheelAmount) && this.Wheel.Enabled {
+        if IsSet(wheelAmount) {
             if !this.Registry.Resolve(key, context.Layer, hwnd)
                 return
             this.State.Used := true
