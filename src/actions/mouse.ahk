@@ -3,12 +3,13 @@
         this.Settings := settings
         this.Actions := actions
         this.Enabled := true
-        this.FunctionKeys := false
+        this.MiddleKeyEnabled := false
+        this.ScrollKeysEnabled := false
         this.Held := Map()
         this.MiddleDown := false
     }
 
-    CanHandle(key, *) => this.Held.Has(key) || (this.Enabled && this.FunctionKeys)
+    CanHandle(key, *) => this.Held.Has(key) || (this.Enabled && (key == "F2" ? this.MiddleKeyEnabled : this.ScrollKeysEnabled))
     IsHeld(key, *) => this.Held.Has(key)
     TransparencyEnabled(*) => this.Enabled && this.Settings.winWheelTransparency
 
@@ -39,14 +40,13 @@
         }
     }
 
-    SetFunctionKeys(enabled) {
-        this.FunctionKeys := !!enabled
-        if !enabled
+    ToggleMiddleKey(*) {
+        this.MiddleKeyEnabled := !this.MiddleKeyEnabled
+        if !this.MiddleKeyEnabled
             this.ReleaseMiddle()
     }
 
-    ToggleFunctionKeys(*) => this.SetFunctionKeys(!this.FunctionKeys)
-    FunctionKeysEnabled(*) => this.FunctionKeys
+    ToggleScrollKeys(*) => this.ScrollKeysEnabled := !this.ScrollKeysEnabled
 
     SetEnabled(enabled) {
         this.Enabled := !!enabled

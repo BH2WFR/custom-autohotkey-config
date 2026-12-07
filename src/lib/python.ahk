@@ -3,7 +3,9 @@ class PythonRuntime {
     static GuiMode := 1
     static HiddenMode := 0
     static ConsoleMode := 2
+    static StandardUserGuiMode := 3
     static CreateNewConsole := 0x10
+    static CreateNoWindow := 0x08000000
     static CondaCommands := ["conda.exe", "conda.bat"]
 
     __New(environment, condaPath := "", root := "", preferBundled := true) {
@@ -65,7 +67,8 @@ class PythonRuntime {
     Launch(script, arguments := [], workingDirectory := "", mode := PythonRuntime.GuiMode) {
         if this.Executable == ""
             throw Error("未找到 Conda 环境：" this.Environment)
-        executable := mode == PythonRuntime.GuiMode && this.GuiExecutable ? this.GuiExecutable : this.Executable
+        guiMode := mode == PythonRuntime.GuiMode || mode == PythonRuntime.StandardUserGuiMode
+        executable := guiMode && this.GuiExecutable ? this.GuiExecutable : this.Executable
         command := PythonRuntime.Quote(executable)
         if mode == PythonRuntime.ConsoleMode {
             SplitPath(A_LineFile,, &libraryDir)
@@ -80,6 +83,13 @@ class PythonRuntime {
             for key, value in this.ChildEnv {
                 saved[key] := EnvGet(key)
                 EnvSet(key, value)
+            }
+            if mode == PythonRuntime.StandardUserGuiMode {
+                ; 管理员宿主可能继承 RunAsAdmin 兼容层，普通权限工具不能继承该提权请求。
+                saved["__COMPAT_LAYER"] := EnvGet("__COMPAT_LAYER")
+                EnvSet("__COMPAT_LAYER", "")
+                return A_IsAdmin ? PythonRuntime.RunAsDesktopUser(command, workingDirectory)
+                    : PythonRuntime.StartProcess(command, workingDirectory, PythonRuntime.CreateNoWindow)
             }
             if mode == PythonRuntime.ConsoleMode
                 return PythonRuntime.RunInConsole(command, workingDirectory)
@@ -104,15 +114,63 @@ class PythonRuntime {
                 ; 执行别名失效时由系统控制台继续启动。
             }
         }
-        ; CreateProcessW 需要可写命令行；新控制台拥有独立的交互输入和输出。
+        return this.StartProcess(command, directory, this.CreateNewConsole)
+    }
+
+    static RunAsDesktopUser(command, directory) {
+        ; 从桌面 Shell 继承普通用户权限，保留 Python 的工作目录、环境和实际 PID。
+        static ProcessCreateProcess := 0x80, ProcessQueryLimitedInformation := 0x1000, ParentProcess := 0x20000
+        shell := DllCall("GetShellWindow", "Ptr")
+        if !shell || !DllCall("GetWindowThreadProcessId", "Ptr", shell, "UInt*", &pid := 0)
+            throw TargetError("找不到桌面 Shell，无法以普通用户权限启动工具。")
+        process := DllCall("OpenProcess", "UInt", ProcessCreateProcess | ProcessQueryLimitedInformation, "Int", false, "UInt", pid, "Ptr")
+        if !process
+            throw OSError(A_LastError, "打开桌面 Shell")
+        try {
+            if this.IsElevatedProcess(process)
+                throw Error("桌面 Shell 正以管理员权限运行，无法以普通用户权限启动工具。")
+            DllCall("InitializeProcThreadAttributeList", "Ptr", 0, "UInt", 1, "UInt", 0, "UPtr*", &bytes := 0)
+            attrs := Buffer(bytes)
+            if !DllCall("InitializeProcThreadAttributeList", "Ptr", attrs, "UInt", 1, "UInt", 0, "UPtr*", &bytes)
+                throw OSError()
+            try {
+                parent := Buffer(A_PtrSize)
+                NumPut("Ptr", process, parent)
+                if !DllCall("UpdateProcThreadAttribute", "Ptr", attrs, "UInt", 0, "UPtr", ParentProcess,
+                    "Ptr", parent, "UPtr", parent.Size, "Ptr", 0, "Ptr", 0)
+                    throw OSError()
+                return this.StartProcess(command, directory, this.CreateNoWindow, attrs)
+            } finally DllCall("DeleteProcThreadAttributeList", "Ptr", attrs)
+        } finally DllCall("CloseHandle", "Ptr", process)
+    }
+
+    static IsElevatedProcess(process) {
+        static TokenQuery := 8, TokenElevation := 20
+        if !DllCall("advapi32\OpenProcessToken", "Ptr", process, "UInt", TokenQuery, "Ptr*", &token := 0)
+            throw OSError()
+        try {
+            if !DllCall("advapi32\GetTokenInformation", "Ptr", token, "Int", TokenElevation,
+                "UInt*", &elevated := 0, "UInt", 4, "UInt*", &size := 0)
+                throw OSError()
+            return elevated
+        } finally DllCall("CloseHandle", "Ptr", token)
+    }
+
+    static StartProcess(command, directory, flags, attrs := 0) {
+        static ExtendedStartupInfoPresent := 0x80000
         line := Buffer(StrPut(command, "UTF-16"))
         StrPut(command, line, "UTF-16")
-        startup := Buffer(A_PtrSize == 8 ? 104 : 68, 0) ; STARTUPINFOW
+        baseSize := A_PtrSize == 8 ? 104 : 68
+        startup := Buffer(baseSize + (attrs ? A_PtrSize : 0), 0)
         NumPut("UInt", startup.Size, startup)
+        if attrs {
+            NumPut("Ptr", attrs.Ptr, startup, baseSize)
+            flags |= ExtendedStartupInfoPresent
+        }
         process := Buffer(2 * A_PtrSize + 8) ; PROCESS_INFORMATION
+        cwd := directory == "" ? 0 : StrPtr(directory)
         if !DllCall("CreateProcessW", "Ptr", 0, "Ptr", line, "Ptr", 0, "Ptr", 0, "Int", false,
-            "UInt", this.CreateNewConsole, "Ptr", 0, "Ptr", directory == "" ? 0 : StrPtr(directory),
-            "Ptr", startup, "Ptr", process)
+            "UInt", flags, "Ptr", 0, "Ptr", cwd, "Ptr", startup, "Ptr", process)
             throw OSError()
         DllCall("CloseHandle", "Ptr", NumGet(process, A_PtrSize, "Ptr"))
         DllCall("CloseHandle", "Ptr", NumGet(process, 0, "Ptr"))

@@ -16,8 +16,8 @@ class PersonalScriptsTests {
     static Count := 0
     class Python {
         Executable := A_AhkPath
-        Launch(script, arguments, directory, windowed := true) {
-            this.Last := {Script: script, Arguments: arguments, Directory: directory}
+        Launch(script, arguments, directory, mode := PythonRuntime.GuiMode) {
+            this.Last := {Script: script, Arguments: arguments, Directory: directory, Mode: mode}
             return 123
         }
     }
@@ -48,6 +48,33 @@ class PersonalScriptsTests {
         this.Assert(!result && InStr(this.WarningText, reason)
             && InStr(this.WarningText, "https://github.com/BH2WFR/PersonalScripts"), "Installation warning: " reason)
     }
+    static StandardUserLaunch(directory) {
+        runtime := PythonRuntime("base", "", directory, false)
+        script := directory "\verify ordinary GUI.py", output := directory "\ordinary-gui.json"
+        probe := "import ctypes, json, os, sys`nfrom pathlib import Path`n"
+            . "result = [os.getpid(), bool(ctypes.windll.shell32.IsUserAnAdmin()), sys.argv[2:], "
+            . "os.path.samefile('.', os.environ['PYTHONPATH'])]`n"
+            . "Path(sys.argv[1]).write_text(json.dumps(result), encoding='utf-8')"
+        arguments := ["--clip", '引号 " 和空格', "末尾\"]
+        previous := EnvGet("__COMPAT_LAYER")
+        try {
+            FileAppend(probe, script, "UTF-8-RAW")
+            EnvSet("__COMPAT_LAYER", "RunAsAdmin")
+            pid := runtime.Launch(script, [output, arguments*], directory, PythonRuntime.StandardUserGuiMode)
+            this.Assert(!ProcessWaitClose(pid, 10) && FileExist(output), "Standard-user Python probe completes")
+            result := Config.LoadJson(output)
+            this.Assert(result[1] == pid && !result[2] && result[4], "Actual child PID, normal token, working directory and Python environment")
+            for value in arguments
+                this.Assert(result[3][A_Index] == value, "Standard-user launch preserves argv")
+            this.Assert(EnvGet("__COMPAT_LAYER") == "RunAsAdmin", "Launcher restores the parent's compatibility layer")
+        } finally {
+            EnvSet("__COMPAT_LAYER", previous)
+            for path in [script, output] {
+                if FileExist(path)
+                    FileDelete(path)
+            }
+        }
+    }
     static Run() {
         directory := A_ScriptDir "\..\tmp\personal scripts test " DllCall("GetCurrentProcessId")
         scriptDirectory := directory "\tools\input-and-text"
@@ -66,6 +93,7 @@ class PersonalScriptsTests {
         runtime := PythonRuntime("base")
         this.Assert(runtime.Executable && !runtime.Bundled, "No bundle selects Conda from PATH")
         try {
+            this.StandardUserLaunch(directory)
             FileAppend("", psLauncher), FileAppend("", pyLauncher), FileAppend("", script)
             FileAppend("", textScript)
             fallback := PythonRuntime("base", "", directory)
@@ -130,13 +158,14 @@ class PersonalScriptsTests {
             this.Assert(clipboard.Copies == 1 && python.Last.Arguments.Length == 1 && python.Last.Arguments[1] == "--clip",
                 "Hotkey copies the selection and passes only the clipboard flag")
             inspector.Call()
-            this.Assert(clipboard.Copies == 1 && python.Last.Arguments.Length == 1 && python.Last.Arguments[1] == "--clip",
+            this.Assert(python.Last.Mode == PythonRuntime.GuiMode && clipboard.Copies == 1 && python.Last.Arguments.Length == 1 && python.Last.Arguments[1] == "--clip",
                 "Tray uses the existing clipboard without copying the selection")
             processor.Call({Hwnd: 0})
-            this.Assert(clipboard.Copies == 2 && python.Last.Script == textScript
+            this.Assert(python.Last.Mode == PythonRuntime.StandardUserGuiMode && clipboard.Copies == 2 && python.Last.Script == textScript
                 && python.Last.Arguments.Length == 1 && python.Last.Arguments[1] == "--clip", "Text tool reads the selection")
             processor.Call()
-            this.Assert(clipboard.Copies == 2 && !python.Last.Arguments.Length, "Text tool opens empty from the tray")
+            this.Assert(python.Last.Mode == PythonRuntime.StandardUserGuiMode && clipboard.Copies == 2 && !python.Last.Arguments.Length, "Text tool opens empty from the tray")
+            this.Assert(PersonalScripts.Tools["matrixViewer"].Mode == PythonRuntime.StandardUserGuiMode, "Matrix viewer uses standard-user GUI mode")
             FileDelete(script)
             unavailable := this.Scripts(root, python, warn, notify)
             FileAppend("", script)

@@ -53,6 +53,7 @@
 - 「其他工具」紧随「快捷路径与系统工具」。在灰色标题「以下为 PersonalScripts 工具」下按键盘与文字、系统、文件与同步、其他工具平铺分组，组间加分隔线。窗口信息紧跟系统事件查看器，屏幕遮挡器设两个创建子项，run-script 启动器在末尾单列。复杂 GUI 默认另设热键，键盘映射编辑器、系统事件查看器、图片文字与公式识别、矩阵查看器只设托盘入口。
 - 目录项在 `rules/paths.ahk` 声明，`ui/popup_menu.ahk` 渲染原生菜单，`actions/paths.ahk` 执行并提示，`lib/shell.ahk` 查询系统目录、提取图标并启动目标。仅采用系统中与条目对应的图标。
 - 热键和托盘共用启动命令。启动外部 GUI、命令行和系统工具前显示约两秒的「正在启动 工具名，请稍等…」提示并立即启动。新建或唤回的 Python 窗口须取得前台焦点；需保留输入目标的工具只前置显示。
+- 需要从文件管理器拖入文件且无需管理员权限的工具，默认以普通用户权限启动。PersonalScripts 工具在声明中指定 `PythonRuntime.StandardUserGuiMode`，托盘与热键共用。
 - `actions/personal_scripts.ahk` 负责定位和启动外部脚本。仅在启动时解析启动器、解释器及各工具入口；启动器和 Conda 路径留空时从 PATH 查找，不回写自动发现的路径。优先使用启动器目录下的 `deps/python/python.exe`，关闭优先选项或缺少打包解释器时使用指定 Conda 环境；成功回退时持久化关闭打包优先并提示，缺少打包解释器时禁用该项并在命令入口校验。重读配置不更换当前运行环境。缺失依赖的菜单项禁用，启动缺少解释器或启动器、或触发缺失工具的热键时共用配置提示。新增工具在 `PersonalScripts.Tools` 声明入口、窗口标题或控制台模式，热键和托盘绑定同一 `Command`，参数回调仅在依赖可用后执行。外部工具独立于 AHK 重载。
 - `actions/window_inspector.ahk` 向 `tools/others/window-inspector.py` 传入触发时的 HWND、PID，托盘入口传 `--startup-window 0 0`。`actions/clipboard_tools.ahk` 将复制的选区保留在剪贴板中并传 `--clip`。托盘不复制选区，仅 Unicode 查看器读取已有剪贴板。
 - `tools/input-and-text/screen-keyboard.py` 用 `--force-layer` 临时指定按 F24、CapsLock、F1 顺序选出的首个启用键，全关时省略参数。单实例、Prefs 及窗口生命周期归外部工具管理。
@@ -61,7 +62,7 @@
 
 ## 验证
 
-移植后验证真实输入及系统 API。出现错误或延迟时先复现，再分段计时定位。
+按改动及其影响范围选择测试，无关单元测试无需运行。移植后验证相关的真实输入及系统 API。出现错误或延迟时先复现，再分段计时定位。
 
 - 配置用 `tests/test_json_config.ahk` 验证读写，用 `tests/test_json_interop.py <AHK v2 可执行文件路径>` 验证与 Python 互读。
 - 热键注册、原生输入、菜单 KeyUp 和修饰键恢复分别见 `tests/test_hotkeys.ahk`、`test_input_native.ahk`、`test_caps_menu.ahk`、`test_modifier_restore.ahk`。编辑和输入法用 `test_editing.ahk`、`test_ime.ahk`、`test_typing_ime.ahk` 验证真实编辑控件、剪贴板及输入法状态恢复。

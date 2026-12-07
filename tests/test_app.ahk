@@ -130,14 +130,25 @@ class AppTests {
         wheelIndex := this.MenuHas(A_TrayMenu, "鼠标滚轮相关")
         this.Assert(appsIndex && appsIndex + 1 == wheelIndex && wheelIndex + 1 == this.MenuHas(A_TrayMenu, "Python 设置")
             && DllCall("GetSubMenu", "Ptr", A_TrayMenu.Handle, "Int", appsIndex - 1, "Ptr") == appsMenu.Handle, "Tray settings order")
-        wheelMenu := App.Tray.Entries["mouse"].Menu
+        wheelMenu := App.Tray.Entries["middleKey"].Menu
         modes := App.Tray.Entries["wheelActionDeltaAdaptation"].Menu
         this.Assert(DllCall("GetSubMenu", "Ptr", A_TrayMenu.Handle, "Int", wheelIndex - 1, "Ptr") == wheelMenu.Handle
-            && DllCall("GetSubMenu", "Ptr", wheelMenu.Handle, "Int", 3, "Ptr") == modes.Handle, "Wheel and adaptation submenus")
-        for pos in [2, 5]
+            && DllCall("GetSubMenu", "Ptr", wheelMenu.Handle, "Int", 4, "Ptr") == modes.Handle, "Wheel and adaptation submenus")
+        for pos in [3, 6]
             this.Assert(DllCall("GetMenuState", "Ptr", wheelMenu.Handle, "UInt", pos - 1, "UInt", 0x400) & 0x800, "Wheel menu separator at " pos)
-        for id, pos in Map("mouse", 1, "reverse", 3, "transparency", 6)
+        for id, pos in Map("middleKey", 1, "scrollKeys", 2, "reverse", 4, "transparency", 7)
             this.Assert(this.MenuHas(wheelMenu, App.Tray.Entries[id].Item.Label) == pos, "Wheel menu position for " id)
+        this.Assert(!App.Mouse.MiddleKeyEnabled && !App.Mouse.ScrollKeysEnabled, "Both function-key mappings start off")
+        for mode in ["middleKey", "scrollKeys", "middleKey", "scrollKeys"] {
+            App.Tray.Invoke(mode)
+            middle := A_Index <= 2
+            scroll := A_Index == 2 || A_Index == 3
+            this.Assert(App.Mouse.CanHandle("F2") == middle && App.Mouse.CanHandle("F3") == scroll
+                && App.Mouse.CanHandle("F4") == scroll, "F2 and F3/F4 capture independently")
+            for pos, expected in [middle, scroll]
+                this.Assert(!!(DllCall("GetMenuState", "Ptr", wheelMenu.Handle, "UInt", pos - 1, "UInt", 0x400) & 8) == expected,
+                    "Native menu check for function-key group " pos)
+        }
         this.Assert(this.MenuHas(modes, "任务栏调音量、Win + 滚轮调透明度时") == 1 && this.MenuHas(modes, "普通窗口中") == 2,
             "Both scrolling contexts are selectable")
         remoteMenu := App.Tray.Entries["remote/F1"].Menu
@@ -214,6 +225,12 @@ class AppTests {
             FileAppend("PASS: " this.Count " native tray tool assertions" Chr(10), "*", "UTF-8")
             return
         }
+        if A_Args.Length && A_Args[1] == "--mouse-keys-only" {
+            this.MouseCleanup()
+            this.NativeMouseKeys()
+            FileAppend("PASS: " this.Count " tray and function-key assertions`n", "*")
+            return
+        }
         if A_Args.Length && A_Args[1] == "--wheel-only" {
             this.ExternalWheel()
             FileAppend("PASS: " this.Count " tray and native wheel assertions`n", "*")
@@ -221,6 +238,7 @@ class AppTests {
         }
         this.LayerKeySettings()
         if A_Args.Length && A_Args[1] == "--settings-only" {
+            this.MouseCleanup()
             this.ReloadSettings()
             this.InputDialogs()
             App.Stop()
@@ -241,7 +259,6 @@ class AppTests {
             this.Assert(App.Tray.Entries[id].Menu != A_TrayMenu, "Settings are in submenus: " id)
         this.Assert(this.MenuHas(A_TrayMenu, "&Open") && this.MenuHas(A_TrayMenu, "&Window Spy")
             && this.MenuHas(A_TrayMenu, "&Reload Script") && this.MenuHas(A_TrayMenu, "E&xit"), "Native AHK tools and lifecycle entries retained")
-        this.Assert(!App.Mouse.FunctionKeys, "F2/F3/F4 disabled at startup")
         invalidWheelUp := false
         for entry in App.Input.Native.Entries
             invalidWheelUp := invalidWheelUp || RegExMatch(entry.Name, "i)Wheel.* up$")
@@ -257,9 +274,9 @@ class AppTests {
         data := Config.LoadJson(App.Config.Path)
         this.Assert(data["Mouse"]["reverseHorizontal"] == 1, "Horizontal option persisted")
         this.Assert(data["Mouse"]["winWheelTransparency"] == 0, "Transparency option persisted")
-        App.Tray.Invoke("mouse")
-        this.Assert(App.Mouse.FunctionKeys, "Function key toggle applied")
-        this.Assert(!data["Mouse"].Has("FunctionKeys"), "Function key mode not persisted")
+        App.Tray.Invoke("middleKey")
+        data := Config.LoadJson(App.Config.Path)
+        this.Assert(!data["Mouse"].Has("MiddleKeyEnabled") && !data["Mouse"].Has("ScrollKeysEnabled"), "Function key modes not persisted")
         App.Tray.Invoke("remote/F24")
         this.Assert(Config.LoadJson(App.Config.Path)["RemoteDesktop"]["capsMode"] == "F24", "Remote mode persisted")
         this.Assert(App.RemoteSettings.capsMode == "F24", "Remote mode applied to policy settings")
@@ -302,7 +319,7 @@ class AppTests {
         App.Tray.Invoke("resetHooks")
         App.Tray.Invoke("resetHooks")
         this.Assert(!App.Session.Paused && App.Input.Enabled && App.MiddleDrag.Enabled, "Hook reset preserves running state")
-        this.Assert(App.Mouse.FunctionKeys && App.Input.Aliases["F1"] && App.XButtons.IsEnabled(), "Hook reset preserves user toggles")
+        this.Assert(App.Mouse.MiddleKeyEnabled && !App.Mouse.ScrollKeysEnabled && App.Input.Aliases["F1"] && App.XButtons.IsEnabled(), "Hook reset preserves user toggles")
         this.Assert(!App.XButtons.Held.Count && !App.Mouse.Held.Count && !App.MiddleDrag.Held, "Hook reset clears stale mouse records")
         this.Assert(entries == App.Input.Native.Entries.Length + App.MouseNative.Entries.Length, "Repeated hook reset does not duplicate registrations")
 
@@ -312,7 +329,7 @@ class AppTests {
         this.PythonArguments()
         this.Transparency()
         this.ReloadSettings()
-        App.Tray.Invoke("mouse")
+        App.Tray.Invoke("middleKey")
         App.MouseSettings.reverseHorizontal := !App.MouseSettings.reverseHorizontal
         App.Stop()
         this.Assert(Config.LoadJson(App.Config.Path)["Mouse"]["reverseHorizontal"] == App.MouseSettings.reverseHorizontal, "Shutdown saves current settings")
@@ -883,7 +900,7 @@ class AppTests {
         Config.SaveJson(data, App.Config.Path)
         before := FileRead(App.Config.Path)
         App.Session.SetPaused(true)
-        functionKeys := App.Mouse.FunctionKeys
+        middleKey := App.Mouse.MiddleKeyEnabled, scrollKeys := App.Mouse.ScrollKeysEnabled
         App.Tray.Invoke("readConfig")
         this.Assert(!App.Settings.f1Alias && !App.Input.Aliases["F1"], "Reload applies F1 alias")
         this.Assert(App.Windows.PassOpacity == 107, "Reload applies configured pass-through opacity")
@@ -894,7 +911,7 @@ class AppTests {
         this.Assert(App.Python.Executable == activePython && App.PythonSettings.condaEnvironment == "__missing_test_environment__",
             "Reload retains the startup interpreter")
         this.Assert(App.Session.Paused && !App.Input.Enabled && !App.XButtons.Enabled
-            && App.Mouse.FunctionKeys == functionKeys, "Reload preserves pause and temporary function-key mode")
+            && App.Mouse.MiddleKeyEnabled == middleKey && App.Mouse.ScrollKeysEnabled == scrollKeys, "Reload preserves pause and temporary function-key modes")
         this.Assert(FileRead(App.Config.Path) == before, "Reload does not rewrite JSON")
         f1 := App.Tray.Entries["f1"]
         this.Assert(!(DllCall("GetMenuState", "Ptr", f1.Menu.Handle,
@@ -988,10 +1005,44 @@ class AppTests {
         }
     }
 
+    static NativeMouseKeys() {
+        actions := this.FakeActions(), sender := App.Mouse.Actions, level := A_SendLevel
+        keys := [], fallback := NativeHotkeys()
+        try {
+            ; 最低优先级的原生绑定记录放行的键，避免其他常驻程序先行消费它们。
+            record(key, *) => keys.Push(key)
+            for key in ["F2", "F3", "F4"]
+                fallback.Add("*" key, record.Bind(key))
+            App.Mouse.Actions := actions
+            SendLevel(1)
+            for mode in ["middleKey", "scrollKeys"] {
+                keys.Length := 0, actions.Events.Length := 0
+                App.Tray.Invoke(mode)
+                for key in ["F2", "F3", "F4"] {
+                    SendEvent("{" key " down}")
+                    Sleep(40)
+                    SendEvent("{" key " up}")
+                    Sleep(40)
+                }
+                if mode == "middleKey"
+                    this.Assert(keys.Length == 2 && keys[1] == "F3" && keys[2] == "F4"
+                        && actions.Events.Length == 2 && actions.Events[1] == "down" && actions.Events[2] == "up", "Only F2 maps to middle")
+                else
+                    this.Assert(keys.Length == 1 && keys[1] == "F2" && actions.Events.Length == 2
+                        && actions.Events[1] == "WheelUp 1" && actions.Events[2] == "WheelDown 1", "Only F3/F4 map to scrolling")
+                App.Tray.Invoke(mode)
+            }
+        } finally {
+            SendLevel(level)
+            fallback.Stop()
+            App.Mouse.Actions := sender
+        }
+    }
+
     static MouseCleanup() {
         actions := this.FakeActions()
         mouse := MouseController(AppSettings.Mouse(), actions)
-        mouse.SetFunctionKeys(true)
+        mouse.ToggleMiddleKey()
         mouse.MiddleKeyDown("F2")
         mouse.MiddleKeyDown("F2")
         this.Assert(actions.Events.Length == 1 && mouse.MiddleDown, "Middle down ignores auto-repeat")
@@ -1002,20 +1053,26 @@ class AppTests {
         this.Assert(!mouse.CanHandle("F2"), "Release ends capture while paused")
         mouse.SetEnabled(true)
         mouse.MiddleKeyDown("F2")
-        mouse.SetFunctionKeys(false)
+        mouse.ToggleScrollKeys()
+        this.Assert(mouse.MiddleDown && mouse.CanHandle("F3"), "Toggling scrolling leaves held middle button down")
+        mouse.ToggleMiddleKey()
         this.Assert(actions.Events[4] == "up", "Disabling function keys releases middle button")
         mouse.KeyUp("F2")
-        mouse.SetFunctionKeys(true)
         mouse.ScrollKeyDown("F3", "WheelUp")
+        mouse.ToggleScrollKeys()
+        this.Assert(mouse.CanHandle("F3") && !mouse.CanHandle("F4"), "Disabling scroll captures held F3 until key-up")
         mouse.ScrollKeyDown("F3", "WheelUp")
         mouse.KeyUp("F3")
+        this.Assert(!mouse.CanHandle("F3"), "Released F3 passes through while scroll keys are off")
+        mouse.ToggleScrollKeys()
         mouse.ScrollKeyDown("F4", "WheelDown")
         mouse.KeyUp("F4")
         this.Assert(actions.Events.Length == 6, "Scroll keys emit once per press")
         this.Assert(actions.Events[5] == "WheelUp 1" && actions.Events[6] == "WheelDown 1", "F3/F4 directions")
+        mouse.ToggleMiddleKey()
         mouse.MiddleKeyDown("F2")
         mouse.ResetInput()
-        this.Assert(actions.Events[-1] == "up" && !mouse.MiddleDown && !mouse.Held.Count && mouse.FunctionKeys, "Reset releases simulated middle and preserves mode")
+        this.Assert(actions.Events[-1] == "up" && !mouse.MiddleDown && !mouse.Held.Count && mouse.MiddleKeyEnabled && mouse.ScrollKeysEnabled, "Reset releases simulated middle and preserves modes")
     }
 
     static AutorunShortcut() {

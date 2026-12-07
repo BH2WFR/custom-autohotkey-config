@@ -8,14 +8,14 @@ class PersonalScripts {
         "keyboard", {Script: "tools\input-and-text\screen-keyboard.py"},
         "windowInspector", {Script: "tools\others\window-inspector.py", Title: "Window Inspector"},
         "unicodeInspector", {Script: "tools\input-and-text\unicode-inspector.py", Title: "Unicode Inspector"},
-        "textProcessor", {Script: "tools\input-and-text\text-path-processor.py", Title: "Text and Path Processor"},
+        "textProcessor", {Script: "tools\input-and-text\text-path-processor.py", Title: "Text and Path Processor", Mode: PythonRuntime.StandardUserGuiMode},
         "solidMask", {Script: "tools\others\screen-mask.py"},
         "hollowMask", {Script: "tools\others\screen-mask.py"},
         "autoTyper", {Script: "tools\input-and-text\auto-typer.py"},
         "keyboardRemapper", {Script: "tools\windows\keyboard-remapper.py"},
         "systemEventViewer", {Script: "tools\others\system-event-viewer.py"},
         "imageOcr", {Script: "tools\document-processing\image-to-text-and-formula.py"},
-        "matrixViewer", {Script: "tools\research\matrix-viewer.py"},
+        "matrixViewer", {Script: "tools\research\matrix-viewer.py", Title: "Matrix Viewer", Mode: PythonRuntime.StandardUserGuiMode},
         "rcloneSync", {Script: "tools\network\rclone-sync.py", Mode: PythonRuntime.ConsoleMode},
         "runScript", {Script: "run-script.py", Mode: PythonRuntime.ConsoleMode})
 

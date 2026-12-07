@@ -48,7 +48,8 @@ class TrayBindings {
             ime.Push({Label: definition.Label, Items: choices})
         }
         wheel := [
-            this.Item("mouse", "F2 中键 / F3 向上滚动 / F4 向下滚动", commands, checks), "",
+            this.Item("middleKey", "F2 中键", commands, checks),
+            this.Item("scrollKeys", "F3 向上滚动 / F4 向下滚动", commands, checks), "",
             this.Item("reverse", "反转横向滚动", commands, checks),
             {Label: "平滑滚动转逐格滚动（触控板适配）", Items: [
                 this.Item("wheelActionDeltaAdaptation", "任务栏调音量、Win + 滚轮调透明度时", commands, checks),
