@@ -173,7 +173,7 @@ class AppTests {
         this.Assert(heading == 1 && DllCall("GetMenuState", "Ptr", toolsMenu, "UInt", 0, "UInt", 0x400) & 3,
             "The disabled PersonalScripts heading opens the tools submenu")
         for id in ["autoTyper", "textProcessor", "unicodeInspector", "keyboardRemapper", "", "systemEventViewer", "windowInspector", "screenMask", "",
-                "rcloneSync", "", "imageOcr", "matrixViewer", "", "runScript"] {
+                "linkUtils", "rcloneSync", "", "imageOcr", "matrixViewer", "", "runScript"] {
             position := heading + A_Index
             if id == "" {
                 this.Assert(DllCall("GetMenuState", "Ptr", toolsMenu, "UInt", position - 1, "UInt", 0x400) & 0x800,
@@ -191,12 +191,19 @@ class AppTests {
             }
         }
         if A_Args.Length && A_Args[1] == "--tools-only" {
+            if A_Args.Length == 2 {
+                id := A_Args[2]
+                this.CheckToolLaunch(id, PersonalScripts.Tools[id].Title)
+                FileAppend("PASS: native tray launch for " id "`n", "*")
+                return
+            }
             saved := ClipboardAll()
             try {
                 A_Clipboard := "Auto Typer launch test"
                 this.CheckToolLaunch("autoTyper", "Auto Typer")
             } finally A_Clipboard := saved
             this.CheckToolLaunch("textProcessor", "Text and Path Processor")
+            this.CheckToolLaunch("linkUtils", "Link Utilities")
             this.CheckToolLaunch("windowInspector", "Window Inspector")
             this.CheckToolLaunch("solidMask", "Screen Mask")
             this.CheckToolLaunch("hollowMask", "Screen Mask")
@@ -381,6 +388,8 @@ class AppTests {
                             centerFilled := !hasRegion || DllCall("PtInRegion", "Ptr", region, "Int", width // 2, "Int", height // 2)
                             this.Assert(centerFilled == (id == "solidMask"), "Mask center matches " id)
                         } finally DllCall("DeleteObject", "Ptr", region)
+                    } else if id == "linkUtils" {
+                        this.Assert(WinWaitActive(hwnd,, 2), "Link Utilities takes foreground focus")
                     } else if id == "textProcessor" || id == "unicodeInspector" {
                         active := WinWaitActive(hwnd,, 2)
                         this.Assert(active, title " takes foreground focus (foreground: " (WinExist("A") ? WinGetTitle("A") : "none") ")")

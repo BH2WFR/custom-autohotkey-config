@@ -14,6 +14,7 @@ class PersonalScripts {
         "autoTyper", {Script: "tools\input-and-text\auto-typer.py"},
         "keyboardRemapper", {Script: "tools\windows\keyboard-remapper.py"},
         "systemEventViewer", {Script: "tools\others\system-event-viewer.py"},
+        "linkUtils", {Script: "tools\filesystem\link-utils-gui.py", Title: "Link Utilities"},
         "imageOcr", {Script: "tools\document-processing\image-to-text-and-formula.py"},
         "matrixViewer", {Script: "tools\research\matrix-viewer.py", Title: "Matrix Viewer", Mode: PythonRuntime.StandardUserGuiMode},
         "rcloneSync", {Script: "tools\network\rclone-sync.py", Mode: PythonRuntime.ConsoleMode},

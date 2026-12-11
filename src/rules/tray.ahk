@@ -19,6 +19,7 @@ class TrayBindings {
                 {Label: "屏幕遮挡器", Items: [
                     this.Item("solidMask", "创建实心遮挡", commands, checks),
                     this.Item("hollowMask", "创建空心遮挡", commands, checks)]}, "",
+                this.Item("linkUtils", "文件系统链接工具", commands, checks),
                 this.Item("rcloneSync", "rclone-sync", commands, checks), "",
                 this.Item("imageOcr", "图片文字与公式识别", commands, checks),
                 this.Item("matrixViewer", "矩阵查看器", commands, checks), "",
