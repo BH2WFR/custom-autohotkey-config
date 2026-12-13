@@ -65,7 +65,8 @@ class TrayBindings {
             {Label: "输入法", Items: ime}, ""]
         for item in editors
             settings.Push(this.Item(item.Key, item.Label "…", commands, checks))
-        settings.Push("", this.Item("autorun", "开机启动", commands, checks))
+        settings.Push("", this.Item("autorun", "开机启动", commands, checks),
+            this.Item("startMenu", "添加到开始菜单", commands, checks))
         python := [{Heading: "重启软件生效"}, this.Item("interpreter", "查看当前python环境", commands, checks), "",
             this.Item("launcherPath", "PersonalScripts 启动器路径", commands, checks),
             this.Item("preferBundled", "优先使用打包的python", commands, checks), "",

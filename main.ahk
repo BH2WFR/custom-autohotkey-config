@@ -24,7 +24,7 @@
 #Include src/core/settings.ahk
 #Include src/core/startup.ahk
 #Include src/rules/ime.ahk
-#Include src/core/autorun.ahk
+#Include src/core/app_shortcut.ahk
 #Include src/core/session.ahk
 #Include src/core/runtime_errors.ahk
 #Include src/hotkeys/native.ahk

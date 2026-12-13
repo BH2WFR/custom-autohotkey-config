@@ -21,7 +21,7 @@
 #Include ../src/utils/filesystem.ahk
 #Include ../src/core/settings.ahk
 #Include ../src/rules/ime.ahk
-#Include ../src/core/autorun.ahk
+#Include ../src/core/app_shortcut.ahk
 #Include ../src/core/session.ahk
 #Include ../src/hotkeys/native.ahk
 #Include ../src/hotkeys/layers.ahk
@@ -121,8 +121,14 @@ class AppTests {
             this.MissingTools()
             return
         }
-        App.Start(this.Directory, A_ScriptDir "\..")
+        SplitPath(A_ScriptDir,, &root)
+        App.Start(this.Directory, root, this.Directory "\Startup", this.Directory)
         OnExit(ObjBindMethod(this, "Cleanup"))
+        if A_Args.Length && A_Args[1] == "--shortcuts-only" {
+            this.Shortcuts()
+            FileAppend("PASS: " this.Count " shortcut checks`n", "*")
+            return
+        }
         this.Assert(this.MenuHas(A_TrayMenu, "快捷路径与系统工具") == this.MenuHas(A_TrayMenu, "屏幕键盘") + 1,
             "Path menu follows the on-screen keyboard in the tray")
         appsMenu := App.Tray.Entries["ankiHotkeys"].Menu
@@ -332,7 +338,7 @@ class AppTests {
         this.Assert(entries == App.Input.Native.Entries.Length + App.MouseNative.Entries.Length, "Repeated hook reset does not duplicate registrations")
 
         this.MouseCleanup()
-        this.AutorunShortcut()
+        this.Shortcuts()
         this.ScreenKeyboard()
         this.PythonArguments()
         this.Transparency()
@@ -1085,15 +1091,45 @@ class AppTests {
         this.Assert(actions.Events[-1] == "up" && !mouse.MiddleDown && !mouse.Held.Count && mouse.MiddleKeyEnabled && mouse.ScrollKeysEnabled, "Reset releases simulated middle and preserves modes")
     }
 
-    static AutorunShortcut() {
-        startup := Autorun(App.Root, this.Directory)
-        startup.SetEnabled(true)
-        FileGetShortcut(startup.Path, &target, &working, &arguments,, &icon)
-        this.Assert(target == A_AhkPath, "Shortcut targets current AHK interpreter")
-        this.Assert(InStr(arguments, "main.ahk") && SubStr(arguments, 1, 1) == '"', "Shortcut quotes script path")
-        this.Assert(InStr(icon, "MainIcon.ico"), "Shortcut uses project icon")
-        startup.SetEnabled(false)
-        this.Assert(!startup.Enabled, "Shortcut removed from isolated test directory")
+    static Shortcuts() {
+        startup := App.Autorun, programs := App.StartMenuShortcut
+        this.Assert(startup.Path == this.Directory "\Startup\Custom Autohotkey Config.lnk"
+            && programs.Path == this.Directory "\Custom Autohotkey Config.lnk", "Isolated shortcut paths")
+        settings := App.Tray.Entries["autorun"].Menu
+        pos := this.MenuHas(settings, "添加到开始菜单")
+        this.Assert(pos > 1 && pos == this.MenuHas(settings, "开机启动") + 1, "Start menu follows autorun")
+        DirCreate(this.Directory "\Startup")
+        App.Tray.Invoke("autorun")
+        for enabled in [true, false] {
+            App.Tray.Invoke("startMenu")
+            state := DllCall("GetMenuState", "Ptr", settings.Handle, "UInt", pos - 1, "UInt", 0x400)
+            this.Assert(!!(state & 8) == enabled && !!FileExist(programs.Path) == enabled, "Native check follows shortcut")
+            this.Assert(startup.IsEnabled(), "Start menu leaves autorun enabled")
+            if enabled {
+                FileGetShortcut(programs.Path, &target, &working, &arguments,, &icon)
+                this.Assert(target = A_AhkPath && arguments == '"' App.Root '\main.ahk"', "Interpreter and quoted script")
+                this.Assert(working = App.Root && icon = App.Root "\res\MainIcon.ico", "Working directory and icon")
+            }
+        }
+        App.Tray.Invoke("startMenu")
+        App.Tray.Invoke("autorun")
+        this.Assert(!FileExist(startup.Path) && programs.IsEnabled(), "Disabling autorun preserves the Start menu shortcut")
+        FileDelete(programs.Path)
+        App.Tray.Refresh()
+        this.Assert(!(DllCall("GetMenuState", "Ptr", settings.Handle, "UInt", pos - 1, "UInt", 0x400) & 8),
+            "Refresh reflects external removal")
+        FileCreateShortcut(A_AhkPath, programs.Path, App.Root, '"other.ahk"')
+        this.Assert(!programs.IsEnabled(), "Same interpreter with different script is not this project")
+        blocked := false
+        try programs.Toggle()
+        catch Error as err
+            blocked := InStr(err.Message, programs.Path)
+        FileGetShortcut(programs.Path,,, &arguments)
+        this.Assert(blocked && arguments == '"other.ahk"', "Conflicting shortcut is reported and preserved")
+        FileDelete(programs.Path)
+        FileAppend("invalid", programs.Path)
+        this.Assert(!programs.IsEnabled(), "A malformed shortcut does not break tray refresh")
+        FileDelete(programs.Path)
     }
 
     static ScreenKeyboard() {
@@ -1256,10 +1292,13 @@ class AppTests {
     }
 
     static Cleanup(*) {
-        for name in ["arguments.py", "arguments.json", "run-script.ps1", "settings.json", "Custom Autohotkey Config.lnk"] {
+        for name in ["arguments.py", "arguments.json", "run-script.ps1", "settings.json",
+            "Custom Autohotkey Config.lnk", "Startup\Custom Autohotkey Config.lnk"] {
             if FileExist(this.Directory "\" name)
                 FileDelete(this.Directory "\" name)
         }
+        if DirExist(this.Directory "\Startup")
+            DirDelete(this.Directory "\Startup")
         if DirExist(this.Directory)
             DirDelete(this.Directory)
     }

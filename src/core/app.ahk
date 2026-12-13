@@ -1,6 +1,7 @@
 ﻿; 组装配置、热键系统与托盘。
 class App {
-    static Start(directory := AppSettings.GetDirectory(), root := A_ScriptDir) {
+    static Start(directory := AppSettings.GetDirectory(), root := A_ScriptDir,
+        startupDir := A_Startup, programsDir := A_Programs) {
         this.Root := root
         this.ConfigDirectory := directory
         SetWorkingDir(root)
@@ -24,7 +25,8 @@ class App {
         fellBack := this.PythonSettings.preferBundled && !this.Python.Bundled && this.Python.Executable != ""
         if fellBack
             this.PythonSettings.preferBundled := 0
-        this.Autorun := Autorun(root)
+        this.Autorun := AppShortcut(root, startupDir)
+        this.StartMenuShortcut := AppShortcut(root, programsDir)
         this.Tooltip := TooltipPresenter()
         this.Errors := RuntimeErrors(this.Tooltip)
         this.State := LayerState()
@@ -110,6 +112,7 @@ class App {
             "windowWheelDeltaAdaptation", ObjBindMethod(this.SettingActions, "Toggle", this.MouseSettings, "windowWheelDeltaAdaptation", ObjBindMethod(this.Input.Wheel, "Reset")),
             "transparency", ObjBindMethod(this.SettingActions, "Toggle", this.MouseSettings, "winWheelTransparency"),
             "autorun", ObjBindMethod(this.Autorun, "Toggle"),
+            "startMenu", ObjBindMethod(this.StartMenuShortcut, "Toggle"),
             "config", ObjBindMethod(ApplicationActions, "OpenPath", this.ConfigDirectory),
             "readConfig", ObjBindMethod(this.SettingActions, "Reload", ObjBindMethod(this, "ApplySettings")),
             "help", ObjBindMethod(ApplicationActions, "OpenPath", this.Root "\README.md"),
@@ -128,6 +131,7 @@ class App {
             "windowWheelDeltaAdaptation", ObjBindMethod(SettingsActions, "Read", this.MouseSettings, "windowWheelDeltaAdaptation"),
             "transparency", ObjBindMethod(SettingsActions, "Read", this.MouseSettings, "winWheelTransparency"),
             "autorun", ObjBindMethod(this.Autorun, "IsEnabled"),
+            "startMenu", ObjBindMethod(this.StartMenuShortcut, "IsEnabled"),
             "pause", ObjBindMethod(this.Session, "IsPaused"))
         for key, property in CapsPolicy.ConfigurableAliases {
             id := StrLower(key)

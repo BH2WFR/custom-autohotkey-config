@@ -18,7 +18,8 @@
 
 ## 配置与启动
 
-- `Startup.RequireAdmin()` 在 `App.Start()` 前检查 `A_IsAdmin`，通过 `*RunAs` 提权，`/restart` 防止循环；取消或失败即退出。随后加载配置、定位 PersonalScripts 和 Python、注册热键并创建托盘。开机启动使用当前用户启动目录的快捷方式。
+- `Startup.RequireAdmin()` 在 `App.Start()` 前检查 `A_IsAdmin`，通过 `*RunAs` 提权，`/restart` 防止循环；取消或失败即退出。随后加载配置、定位 PersonalScripts 和 Python、注册热键并创建托盘。
+- `AppShortcut` 分别管理当前用户的启动目录和开始菜单程序目录，按目标与参数识别快捷方式，保留其他同名文件。
 - `src/core/settings.ahk` 中的模型继承 `Config.IConfig`。App 用 `AppSettings.GetDirectory()` 定位 `~/.config/custom-autohotkey-config/settings.json`，分组为 `Keyboard`、`Mouse`、`Window`、`Python`、`PersonalScripts`、`RemoteDesktop`、`IME`。`Python.condaEnvironment` 默认 `base`。
 - 显式创建 `Config.Manager(filename, directory)`，依次调用 `Register(instance, name)`、`LoadAll()`。设置修改及退出时调用 `SaveAll()`；`ResetAll()` 只恢复注册时的默认值。独立 JSON 使用 `Config.LoadJson(path)` 和 `Config.SaveJson(value, path)`。
 - 配置支持嵌套类、Map 和 Array。保存时保留未知字段，内容相同则跳过写盘，加载失败保留原文件及当前配置。JsonGo 将布尔值表示为 `1/0`、`null` 表示为空字符串，写出无 BOM 的 UTF-8。
@@ -67,4 +68,4 @@
 - 配置用 `tests/test_json_config.ahk` 验证读写，用 `tests/test_json_interop.py <AHK v2 可执行文件路径>` 验证与 Python 互读。
 - 热键注册、原生输入、菜单 KeyUp 和修饰键恢复分别见 `tests/test_hotkeys.ahk`、`test_input_native.ahk`、`test_caps_menu.ahk`、`test_modifier_restore.ahk`。编辑和输入法用 `test_editing.ahk`、`test_ime.ahk`、`test_typing_ime.ahk` 验证真实编辑控件、剪贴板及输入法状态恢复。
 - 窗口失效和操作中关闭用 `test_window_errors.ahk` 验证，运行期清理用 `test_runtime_errors.ahk` 验证。远程路由、侧键、中键与滚轮分别见 `test_remote.ahk`、`test_xbuttons.ahk`、`test_middle_drag.ahk`、`test_wheel_touchpad.ahk`；`test_touchpad_edge.ahk` 用独立 Edge 页面验证缩放及零右键菜单事件。
-- `tests/test_app.ahk` 检查菜单、图标、设置、鼠标收尾与启动快捷方式。`--wheel-only` 用独立窗口接收原生滚轮消息并检查任务栏音量动作，`--keyboard-only` 验证屏幕键盘两个入口、重复唤回、四层分发和修饰键释放。`test_paths.ahk` 与 `test_personal_scripts.ahk` 分别覆盖目录菜单和外部工具入口。
+- `tests/test_app.ahk` 检查菜单、图标、设置与鼠标收尾。`--shortcuts-only` 在隔离目录验证启动和开始菜单快捷方式，`--wheel-only` 用独立窗口接收原生滚轮消息并检查任务栏音量动作，`--keyboard-only` 验证屏幕键盘两个入口、重复唤回、四层分发和修饰键释放。`test_paths.ahk` 与 `test_personal_scripts.ahk` 分别覆盖目录菜单和外部工具入口。
